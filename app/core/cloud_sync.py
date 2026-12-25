@@ -31,7 +31,7 @@ from pathlib import Path
 from PyQt6.QtCore import QFileSystemWatcher, QObject, Qt, QTimer, pyqtSignal
 
 from app.core import backup, data_sign
-from app.core.sound_files import copy_atomic, remove_leftover_tmp
+from app.core.sound_files import _replace, copy_atomic, remove_leftover_tmp
 from app.core.paths import app_data_dir, asset_path, backups_dir, db_path, legacy_data_dir, sync_dir
 from app.data import repo
 
@@ -548,7 +548,16 @@ def copy_sound_files(src_dir, dst_dir, overwrite=False):
     return n
 
 
-def open_database(schema_sql, ask_choice=None):
+def _set_broken_db_aside(db):
+    """깨진 DB 를 지우지 않고 이름만 바꿔 둔다 (남은 -journal 이 새 DB 에 섞이지 않게 함께)."""
+    broken = f"{db.name}.broken-{datetime.now():%Y%m%d-%H%M%S}"
+    for tail in ("-journal", ""):
+        p = db.with_name(db.name + tail)
+        if p.exists():
+            _replace(p, db.with_name(broken + tail))
+
+
+def open_database(schema_sql, ask_choice=None, on_broken=None):
     """이 기기의 DB 를 연다 → (conn, prefer_local).
 
     처음 연결(이 기기에 tajong.db 가 없음)일 때:
@@ -558,6 +567,9 @@ def open_database(schema_sql, ask_choice=None):
         'cloud'(기본): 예전 데이터는 백업 파일로 남기고 클라우드 것을 쓴다.
         'local': 예전 데이터로 클라우드를 바꾼다 → prefer_local=True
     통합 클라우드는 켜기 전에 동기화하므로, 이때 동기화 폴더에 있는 파일은 클라우드의 것이다.
+
+    DB 가 깨져 있으면(정전 등) 이름을 바꿔 두고 새로 만든 뒤 on_broken(클라우드에 config.json 이 있는지) 을 부른다.
+    시간표는 CloudSync.start 가 config.json 으로 되살린다.
     """
     from app.core.bootstrap import seed_if_empty
     from app.data.db import connect, init_schema
@@ -577,10 +589,35 @@ def open_database(schema_sql, ask_choice=None):
                 except OSError:
                     pass
 
-    conn = connect()
-    init_schema(conn, schema_sql)
-    conn.execute(f"DELETE FROM settings WHERE key IN ({','.join('?' for _ in OLD_SETTING_KEYS)})", OLD_SETTING_KEYS)
-    conn.commit()
+    def open_checked():
+        conn = connect()
+        try:
+            init_schema(conn, schema_sql)
+            conn.execute(f"DELETE FROM settings WHERE key IN ({','.join('?' for _ in OLD_SETTING_KEYS)})",
+                         OLD_SETTING_KEYS)
+            conn.commit()
+            for table in ("sounds", "schedules", "schedule_sets", "settings", "overrides", "logs"):
+                conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()   # 일부만 깨진 것도 지금 알 수 있게
+        except Exception:
+            conn.close()
+            raise
+        return conn
+
+    conn = None
+    try:
+        conn = open_checked()
+    except sqlite3.DatabaseError as e:
+        if type(e) is not sqlite3.DatabaseError:   # 잠김·디스크 부족은 깨진 것이 아님
+            raise
+    if conn is None:
+        _set_broken_db_aside(db)
+        conn = open_checked()
+        in_cloud = (sync_dir() / CONFIG).exists()
+        if not in_cloud:
+            seed_if_empty(conn)
+        if on_broken is not None:
+            on_broken(in_cloud)
+        return conn, False
 
     prefer_local = False
     if not fresh:
@@ -668,6 +705,7 @@ class CloudSync(QObject):
             remove_leftover_tmp(d)   # 갑자기 꺼져서 남은 임시 파일 (동기화하지 않는 이름)
         for kind in ("config", "state"):
             self._initial(kind, prefer_local)
+        self._restore_own_logs()
         self.export_logs()
         self._load_remote_logs()
         self._sounds_sig = self._sounds_listing()
@@ -677,6 +715,19 @@ class CloudSync(QObject):
             self.watcher.fileChanged.connect(self._on_fs)
             self._rewatch()
             self._poll.start()
+
+    def _restore_own_logs(self):
+        """DB 에 기록이 하나도 없는데(깨져서 새로 만듦) 이 기기 기록 파일에는 있으면, 빈 것으로 덮기 전에 DB 로 옮긴다."""
+        if self.conn.execute("SELECT 1 FROM logs LIMIT 1").fetchone() is not None:
+            return
+        try:
+            rows = parse_logs(read_json(self.own_logs), self.device_id)[2]
+        except ValueError:
+            return
+        cols = ("occurred_at", "schedule_id", "schedule_name", "sound_name", "result", "detail")
+        self.conn.executemany(f"INSERT INTO logs({', '.join(cols)}) VALUES({', '.join('?' for _ in cols)})",
+                              [tuple(r[c] for c in cols) for r in rows])
+        self.conn.commit()
 
     def _initial(self, kind, prefer_local):
         path = self._paths[kind]
@@ -1045,7 +1096,8 @@ class CloudSync(QObject):
         for r, at in todo:
             who = r["by_name"] or "다른 기기"
             if r["schedule_id"] is not None:
-                ev = sch.mark_schedule_fired(r["schedule_id"])   # 제 시각 종과 겹쳐도 두 번 울리지 않게 바로
+                asked_at = parse_utc(r["at"]).astimezone().replace(tzinfo=None)
+                ev = sch.mark_schedule_fired(r["schedule_id"], asked_at)   # 제 시각 종과 겹쳐도 두 번 울리지 않게 바로
                 if ev is not None:
                     self._ring_later(r["id"], at, lambda ev=ev, who=who: self._ring_schedule(ev, who))
             else:
@@ -1053,8 +1105,8 @@ class CloudSync(QObject):
         return len(todo)
 
     def _ring_schedule(self, ev, who):
-        self.scheduler.ring_event(ev, detail=f"forced · {who}")
-        self.notice.emit(f"{who}에서 요청해서 {ev.name} 종을 울렸어요", "bell")
+        if self.scheduler.ring_event(ev, detail=f"forced · {who}"):   # 못 울렸으면 scheduler_event 쪽에서 알린다
+            self.notice.emit(f"{who}에서 요청해서 {ev.name} 종을 울렸어요", "bell")
 
     def _ring_sound(self, sound_id, who):
         s = repo.get_sound(self.conn, sound_id)

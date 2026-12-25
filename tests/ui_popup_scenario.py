@@ -33,7 +33,7 @@ def run():
     init_schema(conn, (Path(__file__).resolve().parents[1] / "app/data/schema.sql").read_text(encoding="utf-8"))
     conn.execute("INSERT INTO schedule_sets(name) VALUES('주말')")
     conn.commit()
-    scheduler = SimpleNamespace(invalidate=Mock(), recompute_next=Mock())
+    scheduler = SimpleNamespace(tick=Mock(), invalidate=Mock(), recompute_next=Mock())
     ctx = AppContext(conn, None, scheduler)
     page = SchedulesPage(ctx)
     page.resize(1000, 700)

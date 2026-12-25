@@ -11,7 +11,7 @@ from pathlib import Path
 
 from app.core import data_sign
 from app.core.paths import app_data_dir, sounds_dir
-from app.core.sound_files import write_atomic
+from app.core.sound_files import _replace, tmp_path
 from app.core.version import APP_VERSION
 
 FORMAT = 1
@@ -341,15 +341,24 @@ def import_backup(conn, src, before_replace_files=None):
         data = sanitize_tables(data)
         names = set(z.namelist())
 
-        if before_replace_files:
-            before_replace_files()
-
+        # 모두 임시 파일로 푼 뒤에 한꺼번에 바꾼다 (푸는 도중 실패하면 지금 종소리는 그대로)
         sd = sounds_dir()
-        for s in data["sounds"]:
-            fn = s["file_name"]
-            member = f"sounds/{fn}"
-            if member in names:
-                write_atomic(sd / fn, lambda tmp, m=member: _extract(z, m, tmp))
+        files = [sd / s["file_name"] for s in data["sounds"] if f"sounds/{s['file_name']}" in names]
+        try:
+            for f in files:
+                _extract(z, f"sounds/{f.name}", tmp_path(f))
+            if before_replace_files:
+                before_replace_files()
+            for f in files:
+                if tmp_path(f).exists():   # 두 종소리가 같은 파일을 쓰면 이미 바뀌었다
+                    _replace(tmp_path(f), f)
+        except BaseException:
+            for f in files:
+                try:
+                    tmp_path(f).unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise
 
     try:
         conn.commit()

@@ -6,7 +6,7 @@ from unittest import mock
 from PyQt6.QtCore import QTimer
 
 from tests import test_cloud_sync as fixtures
-from app.core import cloud_sync
+from app.core import cloud_sync, paths
 from app.core.scheduler import NextEvent
 from app.data import repo
 from app.ui.pages.dashboard import DashboardPage
@@ -23,6 +23,7 @@ class ManualBellLogTests(fixtures.Base):
         self.device = fixtures.Device(self.data, "devA", "원장님 PC")
         self.devices = [self.device]
         fixtures.fill_sample(self.device.conn)
+        (paths.sounds_dir() / "bell1.wav").write_bytes(b"bell")   # 파일이 없으면 기본 종으로 울린다
         self.sound = repo.get_sound(self.device.conn, 8)
         ctx = SimpleNamespace(player=self.device.player, sync=None, toast=mock.Mock())
         self.page = SimpleNamespace(conn=self.device.conn, ctx=ctx, sch=self.device.sch,

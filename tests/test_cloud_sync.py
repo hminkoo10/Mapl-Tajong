@@ -343,6 +343,11 @@ class StateTests(Base):
 
 
 class RingTests(Base):
+    def setUp(self):
+        super().setUp()
+        for name in ("bell1.wav", "rest.wav"):   # 파일이 없으면 기본 종으로 울린다
+            (paths.sounds_dir() / name).write_bytes(b"bell")
+
     def _due_event(self, sch, sid=7):
         r = repo.get_schedules(sch.conn, [sid])[0]
         return NextEvent(sid, str(r["name"]), datetime.now() - timedelta(seconds=1), str(r["sound_name"]),

@@ -1,10 +1,14 @@
+import sqlite3
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Optional
 
 from app.data import repo
-from app.core.paths import sound_file_path
+from app.core.paths import asset_path, sound_file_path
+
+LATE_SEC = 5   # 이보다 늦으면 울리지 않고 놓친 것으로 적는다
+NO_SOUND_FILE = "종소리 파일이 없어 기본 종으로 울림"
 
 
 def weekday_bit(dt):
@@ -31,6 +35,13 @@ def _volume_of(s):
     return float(v)
 
 
+def _has_sound(path):
+    try:
+        return path.stat().st_size > 0
+    except OSError:
+        return False
+
+
 class Scheduler:
     def __init__(self, conn, player):
         self.conn = conn
@@ -39,7 +50,9 @@ class Scheduler:
         self.paused = False           # 잠시 멈춤 (모든 기기가 함께, state.json 으로 맞춤)
         self.ring_enabled = True      # 이 기기에서 종 울리기 (기기마다 따로)
         self.next_event = None
+        self.missed = []              # 마지막으로 놓친 종들 (on_event('missed') 때 볼 것)
         self._last_second = None
+        self._last_now = None
         self._pause_cache = None      # (날짜, 오늘 쉼 여부)
         self._last_recompute = 0.0
         # UI 알림용 콜백: on_ring(event, forced), on_event(kind, event), on_log() — 기록을 남긴 뒤
@@ -113,14 +126,23 @@ class Scheduler:
         self.recompute_next()
         return ev
 
-    def mark_schedule_fired(self, schedule_id):
-        """다른 기기의 울리기 요청: 그 일정의 다음 차례를 바로 울린 것으로 표시한다 (소리는 ring_event 로 ring_at 에)."""
+    def mark_schedule_fired(self, schedule_id, asked_at=None):
+        """다른 기기의 울리기 요청: 그 일정의 다음 차례를 바로 울린 것으로 표시한다 (소리는 ring_event 로 ring_at 에).
+        asked_at: 누른 때(이 기기 시각). 오늘 제시각 전에 눌렀는데 지나서 닿았으면 오늘 그 종을 가리킨 것이라,
+        이미 울렸으면 None 을 돌려준다 (두 번 울리고 다음 차례가 빠지지 않게)."""
         rows = repo.get_schedules(self.conn, [schedule_id])
         if not rows:
             return None
         s = rows[0]
         now = datetime.now()
-        run_at = self._next_run_of(s, now)
+        today_at = next_dt(now, str(s["time_hhmm"]))
+        if asked_at is not None and int(s["weekday_mask"]) & weekday_bit(now) and asked_at < today_at <= now:
+            if repo.has_override(self.conn, today_at.strftime("%Y-%m-%d"), s["id"], "FIRED_ONCE"):
+                self.recompute_next()
+                return None
+            run_at = today_at
+        else:
+            run_at = self._next_run_of(s, now)
         ev = NextEvent(int(s["id"]), str(s["name"]), run_at or now, str(s["sound_name"]), str(s["sound_file_name"]),
                        _volume_of(s))
         if run_at is not None:
@@ -129,8 +151,8 @@ class Scheduler:
         return ev
 
     def ring_event(self, ev, detail="forced"):
-        """울린 것으로 표시해 둔 종을 지금 울린다 (울리기 요청의 ring_at 에)."""
-        self._ring(ev, forced=True, detail=detail)
+        """울린 것으로 표시해 둔 종을 지금 울린다 (울리기 요청의 ring_at 에). 소리를 냈으면 True."""
+        return self._ring(ev, forced=True, detail=detail)
 
     def ring_sound(self, sound, detail="forced"):
         """시간표 없이 직접 울린 종도 기록한다. 들어보기에서는 부르지 않는다."""
@@ -156,8 +178,18 @@ class Scheduler:
             return run_at
         return None
 
+    def _rollback(self):
+        try:
+            self.conn.rollback()
+        except sqlite3.Error:
+            pass
+
     def _log(self, occurred_at, ev, result, detail):
-        repo.insert_log(self.conn, occurred_at, ev.schedule_id, ev.name, ev.sound_name, result, detail)
+        try:
+            repo.insert_log(self.conn, occurred_at, ev.schedule_id, ev.name, ev.sound_name, result, detail)
+        except sqlite3.Error:   # 디스크가 꽉 찼거나 파일이 잠김 → 기록만 빠지고 종은 계속 울린다
+            self._rollback()
+            return
         if self.on_log:
             try:
                 self.on_log()
@@ -172,13 +204,23 @@ class Scheduler:
                 pass
 
     def tick(self):
-        if not self.running or self.paused:
+        if not self.running:
             return
 
         now = datetime.now()
-        if self._last_second == now.second:
+        if self.paused:
+            if self.next_event and now >= self.next_event.run_at:
+                self.recompute_next()   # 멈춘 동안 지난 종을 다시 시작할 때 놓친 종으로 보지 않게
             return
-        self._last_second = now.second
+
+        last, self._last_now = self._last_now, now
+        if last is not None and now < last - timedelta(seconds=2):
+            self.invalidate()   # 시계를 뒤로 맞춤 → 오늘 남은 종을 다시 잡는다
+            self.recompute_next()
+        second = now.replace(microsecond=0)
+        if self._last_second == second:
+            return
+        self._last_second = second
 
         today = now.strftime("%Y-%m-%d")
         if self.is_paused_today(today):
@@ -194,32 +236,64 @@ class Scheduler:
             return
 
         ev = self.next_event
+        self.next_event = None   # 아래에서 오류가 나도 같은 종을 매초 되풀이하지 않게 (다음 종은 recompute_next 가 잡는다)
         if not self.ring_enabled:
             # 이 기기에서는 울리지 않음: 소리도 기록도 없이 다음 종으로 넘어간다
             self.recompute_next()
             return
 
         late = int((now - ev.run_at).total_seconds())
-        if late >= 5:
-            self._log(now.strftime("%Y-%m-%d %H:%M:%S"), ev, "MISSED", f"late={late}s")
+        if late >= LATE_SEC:
+            self.missed = [ev, *self._missed_after(ev, now)]
+            for m in self.missed:
+                self._log(now.strftime("%Y-%m-%d %H:%M:%S"), m, "MISSED", f"late={int((now - m.run_at).total_seconds())}s")
             self._emit("missed", ev)
-            self.recompute_next()
-            return
+            self.recompute_next(now - timedelta(seconds=LATE_SEC))
+            if self.next_event is None or now < self.next_event.run_at:
+                return
+            ev, self.next_event = self.next_event, None   # 막 지난 종은 놓치지 않고 바로 울린다
 
-        if repo.has_override(self.conn, self._date_of(ev), ev.schedule_id, "SKIP_ONCE"):
+        try:
+            skip = repo.has_override(self.conn, self._date_of(ev), ev.schedule_id, "SKIP_ONCE")
+        except sqlite3.Error:   # 확인할 수 없으면 울린다
+            skip = False
+        if skip:
             self._log(now.strftime("%Y-%m-%d %H:%M:%S"), ev, "SKIPPED", "")
             self._emit("skipped", ev)
             self.recompute_next()
             return
 
         self._ring(ev, forced=False)
-        repo.add_override(self.conn, self._date_of(ev), ev.schedule_id, "FIRED_ONCE", "auto")
+        try:
+            repo.add_override(self.conn, self._date_of(ev), ev.schedule_id, "FIRED_ONCE", "auto")
+        except sqlite3.Error:
+            self._rollback()
         self.recompute_next()
 
-    def recompute_next(self):
+    def _missed_after(self, ev, now):
+        """잠들었거나 멈춘 사이 ev 뒤로 함께 놓친 오늘 종."""
+        acts = repo.overrides_for_date(self.conn, now.strftime("%Y-%m-%d"))
+        out = []
+        for s in repo.list_schedules(self.conn, repo.active_set_id(self.conn)):
+            run_at = next_dt(now, str(s["time_hhmm"]))
+            if int(s["enabled"]) != 1 or (int(s["weekday_mask"]) & weekday_bit(now)) == 0:
+                continue
+            if not ev.run_at < run_at <= now - timedelta(seconds=LATE_SEC):
+                continue
+            if {"SKIP_ONCE", "FIRED_ONCE"}.intersection(acts.get(int(s["id"]), ())):
+                continue
+            out.append(NextEvent(int(s["id"]), str(s["name"]), run_at, str(s["sound_name"]),
+                                 str(s["sound_file_name"]), _volume_of(s)))
+        return out
+
+    def recompute_next(self, since=None):
+        """다음 종을 다시 잡는다. since 를 주면 지금이 아니라 그때 뒤의 종부터 본다."""
         now = datetime.now()
         self._last_recompute = time.monotonic()
-        repo.purge_stale_overrides(self.conn, now.strftime("%Y-%m-%d"))
+        try:
+            repo.purge_stale_overrides(self.conn, now.strftime("%Y-%m-%d"))
+        except sqlite3.Error:
+            self._rollback()
         set_id = repo.active_set_id(self.conn)
         schedules = repo.list_schedules(self.conn, set_id)
         ov = repo.overrides_between(self.conn, now.strftime("%Y-%m-%d"),
@@ -240,7 +314,7 @@ class Scheduler:
                     continue
 
                 run_at = next_dt(base, str(s["time_hhmm"]))
-                if day_offset == 0 and run_at <= now:
+                if day_offset == 0 and run_at <= (since or now):
                     continue
 
                 sid = int(s["id"])
@@ -358,18 +432,30 @@ class Scheduler:
         return len(seen)
 
     def _ring(self, ev, forced, detail=None, raise_on_error=False):
+        """울리고 기록한다. 소리를 냈으면 True."""
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         try:
             p = sound_file_path(ev.sound_file_name)
+            # 시간표 종인데 파일을 아직 받는 중이거나 지워졌으면 조용히 넘어가지 않고 기본 종으로 울린다
+            no_file = ev.schedule_id is not None and not _has_sound(p)
+            if no_file:
+                p = asset_path("sounds", "bell1.wav")
             self.player.play(str(p), ev.volume, ev.sound_name)
-            self._log(now_str, ev, "PLAYED", detail if detail is not None else ("forced" if forced else ""))
+            note = detail if detail is not None else ("forced" if forced else "")
+            if no_file:
+                note = f"{note} · {NO_SOUND_FILE}" if note else NO_SOUND_FILE
+            self._log(now_str, ev, "PLAYED", note)
             if self.on_ring:
                 try:
                     self.on_ring(ev, forced)
                 except Exception:
                     pass
+            if no_file:
+                self._emit("default_sound", ev)
+            return True
         except Exception as e:
             self._log(now_str, ev, "FAILED", f"{detail or 'forced'} · {e}" if forced else str(e))
             self._emit("failed", ev)
             if raise_on_error:
                 raise
+            return False

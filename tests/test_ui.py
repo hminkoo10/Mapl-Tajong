@@ -94,7 +94,7 @@ class UiRegressionTests(unittest.TestCase):
         conn.execute("""INSERT INTO schedules(id, set_id, name, weekday_mask, time_hhmm, sound_id, enabled)
                         VALUES(1, 1, '1교시', 127, '09:00', 1, 0)""")
         conn.commit()
-        ctx = AppContext(conn, None, SimpleNamespace(invalidate=Mock(), recompute_next=Mock()))
+        ctx = AppContext(conn, None, SimpleNamespace(tick=Mock(), invalidate=Mock(), recompute_next=Mock()))
         manager = ctx.toasts = ToastManager(self.host)
         page = SchedulesPage(ctx)
         layout = QVBoxLayout(self.host)
@@ -214,7 +214,7 @@ class UiRegressionTests(unittest.TestCase):
             conn.execute("INSERT INTO sounds(id, name, file_name) VALUES(?, ?, ?)", (sid, name, file_name))
         conn.commit()
         ctx = AppContext(conn, Mock(is_playing=Mock(return_value=False)),
-                         SimpleNamespace(invalidate=Mock(), recompute_next=Mock()))
+                         SimpleNamespace(tick=Mock(), invalidate=Mock(), recompute_next=Mock()))
         toasts = []
         ctx.toast = lambda text, kind="info", *a, **k: toasts.append((text, kind))
         page = SoundsPage(ctx)

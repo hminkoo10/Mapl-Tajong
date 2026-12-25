@@ -5,6 +5,7 @@
 알맞은 때: 소리가 나지 않고, 전체화면 시계를 띄워 두지 않았고, 임시 작업창이 없고, 다음 종까지 10분 넘게 남았고,
 타종 창을 보고 쓰는 중이 아닐 때.
 """
+import json
 import sys
 from datetime import datetime
 
@@ -45,6 +46,38 @@ def is_safe_to_restart(now, next_event, ringing=False, modal_open=False):
     if next_event is None:
         return True
     return (next_event.run_at - now).total_seconds() > SAFE_GAP_MIN * 60
+
+
+def _process_alive(pid):
+    if sys.platform != "win32":
+        return True
+    try:
+        import ctypes
+        k = ctypes.WinDLL("kernel32")
+        k.OpenProcess.restype = ctypes.c_void_p
+        h = k.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            return bool(k.GetExitCodeProcess(ctypes.c_void_p(h), ctypes.byref(code))) and code.value == 259  # STILL_ACTIVE
+        finally:
+            k.CloseHandle(ctypes.c_void_p(h))
+    except Exception:
+        return False
+
+
+def cloud_is_ready(app_id):
+    """통합 클라우드가 로그인된 채 떠 있어서, 타종이 75 로 끝나면 다시 켜 줄 수 있는지.
+    통합 클라우드가 ready.json 에 자기 프로세스 번호를 적는다 (로그아웃·종료하면 0). 파일이 없으면 예전 통합 클라우드다."""
+    path = cloud.installed_version_file(app_id).parents[2] / "ready.json"
+    try:
+        pid = int(json.loads(path.read_text(encoding="utf-8"))["pid"])
+    except FileNotFoundError:
+        return True
+    except Exception:
+        return False   # 바뀌는 순간일 수 있음 → 다음에 다시 본다
+    return pid > 0 and _process_alive(pid)
 
 
 class RestartWatch(QObject):
@@ -106,6 +139,8 @@ class RestartWatch(QObject):
         if not v:
             return
         self.version = v
+        if not cloud_is_ready(self.app_id):
+            return     # 지금 꺼지면 다시 켜 줄 프로그램이 없다
         if not self.is_safe_now():
             return
         self._restarting = True
@@ -119,6 +154,9 @@ class RestartWatch(QObject):
         self._do_restart()
 
     def _do_restart(self):
+        if not cloud_is_ready(self.app_id):
+            self._restarting = False
+            return
         if not cloud.newer_version_installed(self.app_id, APP_VERSION) or not self.is_safe_now():
             self._restarting = False
             return

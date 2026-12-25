@@ -217,6 +217,7 @@ class TriggerTests(unittest.TestCase):
         page = DashboardPage(self.ctx)
         self.addCleanup(page.deleteLater)
         self.addCleanup(page.close)
+        self.addCleanup(QTest.qWait, 100)   # 목록을 옮기는 50ms 타이머가 끝난 뒤에 지운다
         page.show()
         self.events.clear()
         for name in ("paused", "day", "resumed"):

@@ -99,6 +99,12 @@ def _ask_first_sync():
     return choose_first_sync()
 
 
+def _tell_broken_db(win, in_cloud):
+    from app.ui.dialogs import notify
+    text = "클라우드에 있는 시간표로 되살렸어요." if in_cloud else "시간표를 새로 만들었어요. 시간표를 확인하세요."
+    notify(win, "시간표 파일이 깨져 있었어요", f"{text}\n설정에서 ‘이 기기에서 종 울리기’를 확인하세요.")
+
+
 def main():
     if "--quit" in sys.argv:   # 허가증·잠금·창 없이 요청만 전달. 켜진 게 없어도 조용히 끝낸다
         request_quit(APP_NAME)
@@ -145,7 +151,8 @@ def main():
                "따로 설치한 마고 타종이 켜져 있어요. 그대로 두면 종이 두 번 울려요.\n"
                "작업 표시줄 오른쪽 트레이에서 그 아이콘을 오른쪽 클릭하고 ‘종료’를 누르세요.")
 
-    conn, prefer_local = cloud_sync.open_database(read_schema(), ask_choice=_ask_first_sync)
+    broken = []
+    conn, prefer_local = cloud_sync.open_database(read_schema(), ask_choice=_ask_first_sync, on_broken=broken.append)
 
     win = MainWindow(conn, app, session, prefer_local)
     win.resize(1240, 800)
@@ -159,6 +166,8 @@ def main():
     beat.timeout.connect(watch.pulse)
     beat.start()
     watch.start()
+    if broken:
+        QTimer.singleShot(0, lambda: _tell_broken_db(win, broken[0]))
     code = app.exec()
     watch.stop()
     sys.exit(code)
