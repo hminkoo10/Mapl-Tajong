@@ -87,7 +87,16 @@ class RingReceiver : BroadcastReceiver() {
         }
         val id = intent.getLongExtra(Alarms.EXTRA_ID, -1)
         val at = intent.getLongExtra(Alarms.EXTRA_AT, 0)
-        if (id >= 0) BellService.ringScheduled(ctx, id, at) else Alarms.reschedule(ctx)
+        if (id < 0) {
+            Alarms.reschedule(ctx); return
+        }
+        // 정확한 알람이 아니면(권한이 꺼짐) 앱이 뒤에 있을 때 울림 서비스를 켜지 못할 수 있다 → 놓친 것으로 남기고 다음 종을 건다
+        ringOrNext({ BellService.ringScheduled(ctx, id, at) }, {
+            val repo = Repo(ctx)
+            repo.schedule(id)?.let {
+                repo.log(id, it.name, it.soundName, "MISSED", if (Alarms.canExact(ctx)) "" else "알람 및 리마인더 꺼짐")
+            }
+        }, { Alarms.reschedule(ctx) })
     }
 }
 

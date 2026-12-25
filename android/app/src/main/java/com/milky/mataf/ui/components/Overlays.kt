@@ -78,12 +78,15 @@ object Toasts {
 fun toastBottomInset(wide: Boolean, selectionBarHeight: Dp): Dp =
     (if (wide) 8.dp else 68.dp) + selectionBarHeight
 
+/** 보여 주는 시간: 누를 것이 있거나 글이 길면 읽을 수 있게 더 오래 */
+internal fun toastMillis(m: ToastMsg): Long = if (m.action != null || m.text.length > 30) 6000 else 2600
+
 @Composable
 fun ToastHost(modifier: Modifier = Modifier) {
     val msg by Toasts.current.collectAsState()
     LaunchedEffect(msg?.id) {
         val m = msg ?: return@LaunchedEffect
-        delay(if (m.action != null) 6000 else 2600)
+        delay(toastMillis(m))
         if (Toasts.current.value?.id == m.id) Toasts.dismiss()
     }
     Box(modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.BottomCenter) {

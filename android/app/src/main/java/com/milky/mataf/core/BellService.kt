@@ -35,6 +35,28 @@ internal fun manualRingReport(scheduleId: Long?, scheduleName: String, soundName
     log(scheduleId, scheduleName, soundName, if (err == null) "PLAYED" else "FAILED", if (err == null) source else "$source · $err")
 }
 
+/** 시간표 종 기록의 설명. 소리는 냈지만 기기 음량이 0이라 들리지 않았으면 그렇게 남긴다 */
+internal fun scheduledRingDetail(err: String?, silent: Boolean): String = err ?: if (silent) "기기 음량 0" else ""
+
+/**
+ * 시간표 종을 울린다. 오류가 나면 뒷정리(failed)를 하고 다음 종을 건다.
+ * 걸어 둔 알람은 늘 다음 종 하나뿐이라, 다시 걸지 않으면 그 뒤 종이 모두 조용해진다. (잘 울렸으면 handleScheduled 가 건다)
+ */
+internal fun ringOrNext(ring: () -> Unit, failed: () -> Unit, next: () -> Unit) {
+    try {
+        ring()
+    } catch (e: Exception) {
+        runCatching(failed)
+        runCatching(next)
+    }
+}
+
+/** 울림 표시를 남기지 못해도 (저장 공간이 꽉 찼을 때) 종은 울린다 */
+internal fun markAndRing(mark: () -> Unit, ring: () -> Unit) {
+    runCatching(mark)
+    ring()
+}
+
 /** 종을 울리는 동안 앞에서 도는 서비스 (화면이 꺼져 있어도 끝까지 울리게) */
 class BellService : Service() {
 
@@ -175,7 +197,8 @@ class BellService : Service() {
         val id = intent?.getLongExtra(E_ID, -1) ?: -1
         try {
             when (kind) {
-                K_SCHEDULED -> handleScheduled(id, intent?.getLongExtra(E_AT, 0) ?: 0)
+                K_SCHEDULED -> ringOrNext({ handleScheduled(id, intent?.getLongExtra(E_AT, 0) ?: 0) }, { finish() },
+                    { Alarms.reschedule(this) })
                 K_FORCED, K_SOUND -> await(intent!!.getStringExtra(E_REQ) ?: "start-$startId", intent)
                 K_CANCEL -> {
                     intent?.getStringExtra(E_REQ)?.let { drop(it); waiting.remove(it) }
@@ -209,10 +232,9 @@ class BellService : Service() {
             late > LATE_LIMIT_SEC -> {
                 repo.log(id, s.name, s.soundName, "MISSED", "late=${late}s"); finish()
             }
-            else -> {
-                repo.addOverride(date, id, Scheduler.FIRED, "auto")
+            else -> markAndRing({ repo.addOverride(date, id, Scheduler.FIRED, "auto") }) {
                 play(Sounds.file(this, s.soundFile).absolutePath, s.volume, s.name) { err ->
-                    repo.log(id, s.name, s.soundName, if (err == null) "PLAYED" else "FAILED", err ?: "")
+                    repo.log(id, s.name, s.soundName, if (err == null) "PLAYED" else "FAILED", scheduledRingDetail(err, Sounds.silent(this)))
                 }
             }
         }

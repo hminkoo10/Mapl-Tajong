@@ -287,12 +287,21 @@ data class UpdState(
     val lastCheck: LocalDateTime? = null,
 )
 
+/** 자동 설치를 시작해도 되는지. 앱 화면이 보일 때만: 뒤에서는 안드로이드가 설치 확인 창을 막아서 '설치 중'에 멈춘다 */
+internal fun canAutoInstall(state: String, auto: Boolean, visible: Boolean): Boolean = state == "ready" && auto && visible
+
+/** 설치가 끝나지 않고 멈춰 있으면 (확인 창이 뜨지 못했거나 그냥 닫힘) 다시 누를 수 있게 한다 */
+internal fun unstick(s: UpdState): UpdState =
+    if (s.state == "installing") s.copy(state = "ready", message = "설치를 마치지 못했어요. ‘업데이트’를 다시 누르세요.") else s
+
 /**
  * 업데이트 흐름 관리 (데스크톱 app/ui/update_manager.py): 확인 → 받기 → 종이 멀었을 때 설치.
  * 안드로이드는 앱이 떠 있을 때만 확인한다 (앱을 열 때, 6시간마다).
  */
 object Updates {
     private const val CHECK_EVERY_MIN = 6 * 60L
+    /** 확인을 누른 뒤 설치가 끝날 때까지도 앱이 잠깐 다시 보이므로, 이만큼 지나도 그대로일 때만 멈춘 것으로 본다 */
+    private const val STUCK_AFTER_MS = 15_000L
     const val SAFE_GAP_MIN = 10  // 다음 종까지 이 시간 이상 남았을 때만 자동 설치
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -303,7 +312,10 @@ object Updates {
     private var installAfter = false
     private var dlJob: Job? = null
     private var safeJob: Job? = null
+    private var stuckJob: Job? = null
     private var nagged = false
+    /** 앱 화면이 보이는지 (MatafApp 이 알려 준다) */
+    @Volatile var visible = false
 
     fun auto(repo: Repo): Boolean = repo.setting("update_auto", "1") == "1"
 
@@ -323,6 +335,14 @@ object Updates {
 
     /** 앱 화면을 열 때: 자동 업데이트가 켜져 있으면 6시간마다 확인한다 */
     fun onAppVisible(ctx: Context) {
+        if (_state.value.state == "installing") {
+            stuckJob?.cancel()
+            stuckJob = scope.launch {
+                delay(STUCK_AFTER_MS)
+                _state.value = unstick(_state.value)
+            }
+            return
+        }
         val repo = Repo(ctx)
         val last = repo.setting("update_last_check", "").toLongOrNull() ?: 0L
         if (System.currentTimeMillis() - last >= CHECK_EVERY_MIN * 60_000) check(ctx, manual = false)
@@ -420,7 +440,7 @@ object Updates {
 
     private fun tryAutoInstall(ctx: Context) {
         val info = _state.value.info ?: return
-        if (_state.value.state != "ready" || !auto(Repo(ctx)) || !isSafeNow(ctx)) return
+        if (!canAutoInstall(_state.value.state, auto(Repo(ctx)), visible) || !isSafeNow(ctx)) return
         if (!Updater.canInstall(ctx)) {
             if (!nagged) {
                 nagged = true
@@ -432,7 +452,8 @@ object Updates {
         Toasts.show("${info.version} 버전으로 업데이트할게요. 앱이 닫혀도 종은 그대로 울려요.")
         scope.launch {
             delay(5000)
-            doInstall(ctx)
+            if (canAutoInstall(_state.value.state, auto(Repo(ctx)), visible)) doInstall(ctx)
+            else startSafeTimer(ctx)   // 그사이 앱을 닫았으면 다시 열 때
         }
     }
 
@@ -463,6 +484,7 @@ object Updates {
         repo.setSetting("update_pending_notes", info.notes.take(4000))
         try {
             Updater.install(ctx.applicationContext, apk)
+            stuckJob?.cancel()
             set("installing")
         } catch (e: Exception) {
             set("ready", "설치를 시작하지 못했어요: ${e.message}")

@@ -1,0 +1,36 @@
+package com.milky.mataf.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** 종을 울리다 오류가 나도 종이 조용해지지 않는지 */
+class RingRecoveryTest {
+    private val done = mutableListOf<String>()
+
+    @Test
+    fun errorWhileRingingStillSchedulesNextBell() {
+        ringOrNext({ throw IllegalStateException("저장 공간") }, { done += "정리" }, { done += "다음 종" })
+        assertEquals(listOf("정리", "다음 종"), done)
+    }
+
+    @Test
+    fun errorWhileCleaningUpStillSchedulesNextBell() {
+        ringOrNext({ throw IllegalStateException() }, { throw IllegalStateException() }, { done += "다음 종" })
+        assertEquals(listOf("다음 종"), done)
+    }
+
+    @Test
+    fun normalRingDoesNotScheduleTwice() {
+        ringOrNext({ done += "울림" }, { done += "정리" }, { done += "다음 종" })
+        assertEquals(listOf("울림"), done)
+    }
+
+    @Test
+    fun bellRingsEvenWhenItsMarkCannotBeSaved() {
+        markAndRing({ throw IllegalStateException("저장 공간") }) { done += "울림" }
+        assertEquals(listOf("울림"), done)
+        done.clear()
+        markAndRing({ done += "표시" }) { done += "울림" }
+        assertEquals(listOf("표시", "울림"), done)
+    }
+}

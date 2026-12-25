@@ -2,6 +2,7 @@ package com.milky.mataf.core
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
@@ -22,6 +23,9 @@ object AppEvents {
         _version.value = _version.value + 1
     }
 }
+
+/** 울려도 들리지 않는 음량인지. 음량이 고정된 기기는 0으로 나와도 소리가 난다 */
+internal fun silentVolume(fixed: Boolean, volume: Int): Boolean = !fixed && volume == 0
 
 /** 종소리 파일 관리 */
 object Sounds {
@@ -91,6 +95,18 @@ object Sounds {
     } catch (e: Exception) {
         null
     }
+
+    /** 기기 음량(미디어)이 0이라 종이 울려도 들리지 않는지 */
+    fun silent(ctx: Context): Boolean = runCatching {
+        val am = ctx.getSystemService(AudioManager::class.java)
+        silentVolume(am.isVolumeFixed, am.getStreamVolume(AudioManager.STREAM_MUSIC))
+    }.getOrDefault(false)
+
+    /** 기기 음량(미디어)을 절반으로 켠다 ('소리 켜기'를 눌렀을 때만). 켜지 못했으면 false */
+    fun unmute(ctx: Context): Boolean = runCatching {
+        val am = ctx.getSystemService(AudioManager::class.java)
+        am.setStreamVolume(AudioManager.STREAM_MUSIC, maxOf(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) / 2), AudioManager.FLAG_SHOW_UI)
+    }.isSuccess
 
     fun formatDuration(ms: Int?): String {
         if (ms == null || ms <= 0) return "-"
