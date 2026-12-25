@@ -135,7 +135,7 @@ class SyncCompatibilityTest {
 
     @Test
     fun manualRingUsesNextUnblockedOccurrence() {
-        // Scheduler.nextDateOf passes PAUSE_DAY / SKIP_ONCE / FIRED_ONCE as this predicate.
+        // Scheduler.planRing passes PAUSE_DAY / SKIP_ONCE / FIRED_ONCE as this predicate.
         val blocked = (0L..2L).map { today.plusDays(it) }.toMutableSet()
         assertEquals(today.plusDays(3), CloudModel.nextOccurrence(127, "09:00", today.atTime(8, 0)) { it in blocked })
         blocked += (3L..7L).map { today.plusDays(it) }

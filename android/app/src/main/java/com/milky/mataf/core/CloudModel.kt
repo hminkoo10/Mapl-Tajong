@@ -504,6 +504,9 @@ object CloudModel {
         else -> Pull.CONFLICT      // 둘 다 바뀜 → 서버에 먼저 올라간 것을 쓴다
     }
 
+    /** 서버 것을 넣으려는 사이에 이 기기 내용이 바뀌었는지 (before: 판단할 때 잰 해시, null 이면 보지 않는다) */
+    fun editedSince(before: String?, now: Map<String, Any?>): Boolean = before != null && contentHash(now) != before
+
     enum class FileOp { NONE, RECORD, DOWNLOAD, DELETE_LOCAL, FORGET }
 
     /** 받을 때 종소리 파일 하나 (referenced: 이 기기 시간표가 이 파일을 쓰는지) */
@@ -641,6 +644,24 @@ object CloudModel {
             return day
         }
         return null
+    }
+
+    /** 받은 '지금 울리기'로 할 일. ring: 이 기기에서 울릴지, mark: 미리 울림으로 표시할 날 (없으면 null) */
+    data class RingPlan(val ring: Boolean, val mark: LocalDate?)
+
+    /**
+     * 일정을 울려 달라는 요청을 now 에 받았을 때 (at: 누른 때, 누른 기기의 시계가 빠르면 now 로 본다).
+     * 표시할 날은 받은 때가 아니라 누른 때부터 찾는다: 받은 때부터 찾으면 그사이 제시각이 지난 종 대신 다음 수업일의 종이 빠진다.
+     * 누른 뒤 받기 전에 제시각이 지나 이 기기가 이미 울렸으면 또 울리지 않는다.
+     */
+    fun planRing(mask: Int, hhmm: String, at: LocalDateTime?, now: LocalDateTime, fired: (LocalDate) -> Boolean,
+                 blocked: (LocalDate) -> Boolean = { false }): RingPlan {
+        val pressed = if (at != null && at.isBefore(now)) at else now
+        val rang = listOf(pressed.toLocalDate(), now.toLocalDate()).any { day ->
+            val t = TimeUtil.at(day, hhmm)
+            t.isAfter(pressed) && !t.isAfter(now) && fired(day)
+        }
+        return if (rang) RingPlan(false, null) else RingPlan(true, nextOccurrence(mask, hhmm, pressed) { fired(it) || blocked(it) })
     }
 
     // ---------------------------------------------------------------- 주소
