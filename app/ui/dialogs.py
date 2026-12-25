@@ -164,9 +164,11 @@ class BaseDialog(QDialog):
         host = pw.window() if pw is not None else None
         if host is not None:
             c = host.frameGeometry().center()
-            x, y = c.x() - self.width() // 2, c.y() - self.height() // 2
             # 메인 창이 화면 아래·옆으로 밀려나 있어도 창은 화면 안에 띄운다 (밖에 뜨면 누를 수 없어 앱이 멈춘 듯 보임)
             scr = (QGuiApplication.screenAt(c) or host.screen() or QGuiApplication.primaryScreen()).availableGeometry()
+            if self.height() > scr.height():   # 낮은 화면에서 아래 단추가 밖으로 나가지 않게
+                self.resize(self.width(), scr.height())
+            x, y = c.x() - self.width() // 2, c.y() - self.height() // 2
             x = max(scr.left(), min(x, scr.right() - self.width()))
             y = max(scr.top(), min(y, scr.bottom() - self.height()))
             self.move(x, y)
@@ -452,7 +454,7 @@ class BatchEditDialog(BaseDialog):
         hl.setContentsMargins(0, 0, 10, 0)
         hl.setSpacing(0)
         scroll.setWidget(holder)
-        scroll.setMinimumHeight(380)
+        scroll.setMinimumHeight(240)
         self.body.addWidget(scroll, 1)
 
         self.seg_enabled = SegmentedControl(["켜기", "끄기"], compact=True)

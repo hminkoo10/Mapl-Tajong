@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from PyQt6.QtCore import QDateTime, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QDateTime, QEvent, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QFontMetricsF, QPainter
 from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
@@ -11,7 +11,7 @@ from app.ui.messages import error_message
 from app.ui.select import Select
 from app.ui.theme import C, font, qc
 from app.ui.widgets import (ActionTile, Button, Card, CountdownRing, CountUpLabel, EqualizerBars, RollingClock,
-                            StatusDot, TickingWidget, ToggleSwitch, ease_out_cubic, ticker)
+                            StatusDot, TickingWidget, ToggleSwitch, collect_layout_widgets, ease_out_cubic, ticker)
 
 WEEK_KO = ["월", "화", "수", "목", "금", "토", "일"]
 
@@ -226,6 +226,34 @@ class TodayList(TickingWidget):
         p.drawText(QRectF(w - lw - 16, r.top(), lw + 2, r.height()), Qt.AlignmentFlag.AlignVCenter, label)
 
 
+class _LeftColumn(QScrollArea):
+    """왼쪽 칸. 창이 낮으면 카드가 눌려 겹치지 않게 스크롤하고, 넉넉하면 스크롤 없이 그대로 보인다."""
+
+    def __init__(self):
+        super().__init__()
+        holder = QWidget()
+        holder.setObjectName("leftHolder")
+        holder.setStyleSheet("#leftHolder { background: transparent; }")
+        self.body = QVBoxLayout(holder)
+        self.body.setContentsMargins(0, 0, 0, 0)
+        self.body.setSpacing(16)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setStyleSheet("QScrollArea { background: transparent; } QScrollArea > QWidget > QWidget { background: transparent; }")
+        self.setWidget(holder)
+
+    def minimumSizeHint(self):
+        # 가로로는 스크롤하지 않으므로 안의 내용이 옆으로 잘리지 않을 너비를 지킨다
+        return QSize(self.widget().minimumSizeHint().width() + self.verticalScrollBar().sizeHint().width(),
+                     super().minimumSizeHint().height())
+
+    def eventFilter(self, obj, e):
+        if e.type() == QEvent.Type.LayoutRequest and obj is self.widget():
+            self.updateGeometry()
+        return super().eventFilter(obj, e)
+
+
 class DashboardPage(QWidget):
     openFullscreen = pyqtSignal()
 
@@ -284,8 +312,8 @@ class DashboardPage(QWidget):
 
         cols = QHBoxLayout()
         cols.setSpacing(16)
-        left = QVBoxLayout()
-        left.setSpacing(16)
+        self.left = _LeftColumn()
+        left = self.left.body
 
         # ---------------- 다음 종 카드 ----------------
         self.next_card = Card(padding=24)
@@ -351,7 +379,7 @@ class DashboardPage(QWidget):
         credit = QLabel(f"{DEVELOPER} 개발")
         credit.setStyleSheet(f"color: {C.grey400}; font-size: 12px; padding-left: 4px;")
         left.addWidget(credit, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom)
-        cols.addLayout(left, 3)
+        cols.addWidget(self.left, 3)
 
         # ---------------- 오늘 ----------------
         self.today = Card(padding=20)
@@ -448,6 +476,13 @@ class DashboardPage(QWidget):
         self._timer.stop()
         self._tl_timer.stop()
 
+    def reveal_targets(self):
+        # 왼쪽 칸은 스크롤 안에 있어도 카드마다 차례로 나타나게
+        out = []
+        for w in collect_layout_widgets(self.layout()):
+            out += collect_layout_widgets(self.left.body) if w is self.left else [w]
+        return out
+
     def on_enter(self):
         self.refresh_timeline(animate=True)
         self.ring.intro()
@@ -489,9 +524,13 @@ class DashboardPage(QWidget):
         nid = next((e["id"] for e in events if e["status"] == "next"), None)
         if nid != self._last_next_id:
             self._last_next_id = nid
-            y = self.timeline.next_row_y()
-            if y is not None:
-                QTimer.singleShot(50, lambda: self.tl_scroll.ensureVisible(0, int(y) + 28, 0, 120))
+            if nid is not None:
+                QTimer.singleShot(50, self._show_next_row)
+
+    def _show_next_row(self):
+        y = self.timeline.next_row_y()
+        if y is not None:
+            self.tl_scroll.ensureVisible(0, int(y) + 28, 0, 120)
 
     def tick(self):
         if not self.isVisible():
@@ -599,9 +638,14 @@ class DashboardPage(QWidget):
             self.ctx.player.stop()
         ok = self.sch.undo(schedule_id, date, action)
         self.ctx.changed("schedules")
-        if ok:
-            self.ctx.toast("건너뛰기를 취소했어요. 정해진 시간에 울려요" if action == "SKIP_ONCE"
-                           else "되돌렸어요. 정해진 시간에 다시 울려요", "success")
+        if not ok:
+            return
+        if action == "FIRED_ONCE" and self.ctx.sync is not None and self.ctx.sync._remote_logs:
+            # 요청을 받은 다른 기기에는 '미리 울림' 표시가 그대로 남는다 (기록 파일이 있으면 다른 기기도 있는 것)
+            self.ctx.toast("이 컴퓨터에서만 되돌렸어요. 다른 기기에서는 이 종이 정해진 시간에 울리지 않아요", "warning", 6000)
+            return
+        self.ctx.toast("건너뛰기를 취소했어요. 정해진 시간에 울려요" if action == "SKIP_ONCE"
+                       else "되돌렸어요. 정해진 시간에 다시 울려요", "success")
 
     def on_toggle_pause(self):
         if self.sch.paused:
