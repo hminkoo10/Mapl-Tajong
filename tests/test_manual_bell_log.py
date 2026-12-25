@@ -152,6 +152,29 @@ class ManualBellLogTests(fixtures.Base):
         self.assertEqual(self.rows(), [])
         self.assertEqual(self.device.player.played, [])
 
+    def test_undo_says_other_devices_will_not_ring_on_time(self):
+        self.device.start()
+        ctx = self.page.ctx
+        ctx.sync, ctx.changed = self.device.sync, mock.Mock()
+
+        def undo(mark, action):
+            ev = mark()
+            ctx.toast.reset_mock()
+            DashboardPage._undo(self.page, ev.schedule_id, ev.run_at.strftime("%Y-%m-%d"), action)
+            self.assertEqual(fixtures.overrides(self.device.conn), [])
+            return ctx.toast.call_args.args[0]
+
+        ring = lambda: self.device.sch.ring_next_now(ring=False)
+        self.assertEqual(undo(ring, "FIRED_ONCE"), "되돌렸어요. 정해진 시간에 다시 울려요")   # 이 컴퓨터뿐
+        self.devices.append(fixtures.Device(self.data, "devB", "교실 PC").start())
+        self.device.sync.check_files()
+        self.assertEqual(undo(ring, "FIRED_ONCE"),
+                         "이 컴퓨터에서만 되돌렸어요. 다른 기기에서는 이 종이 정해진 시간에 울리지 않아요")
+        self.assertEqual(undo(self.device.sch.skip_next_once, "SKIP_ONCE"),
+                         "건너뛰기를 취소했어요. 정해진 시간에 울려요")
+        ctx.sync = None
+        self.assertEqual(undo(ring, "FIRED_ONCE"), "되돌렸어요. 정해진 시간에 다시 울려요")
+
     def test_sound_list_preview_is_not_recorded(self):
         self.page._selected = lambda: self.sound
         SoundsPage.on_play(self.page)
