@@ -156,7 +156,8 @@ def main():
     conn, prefer_local = cloud_sync.open_database(read_schema(), ask_choice=_ask_first_sync, on_broken=broken.append)
 
     win = MainWindow(conn, app, session, prefer_local)
-    win.resize(1240, min(800, app.primaryScreen().availableGeometry().height() - 40))
+    screen = app.primaryScreen()   # 모니터를 떼어 둔 컴퓨터면 없을 수 있다
+    win.resize(1240, min(800, screen.availableGeometry().height() - 40) if screen else 800)
     win.show()
     server = listen(APP_NAME, lambda: win._tray_show())  # noqa: F841 (끝날 때까지 들고 있음)
     quit_server = listen_quit(APP_NAME, lambda: win._shutdown(0))  # noqa: F841 (저장·flush 후 정상 종료)

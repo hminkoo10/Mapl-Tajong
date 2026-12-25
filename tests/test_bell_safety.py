@@ -2,6 +2,7 @@
 
 기록을 못 적음, 잠들었다 깸, 시계를 뒤로 맞춤, 종소리 파일이 없음, 울리기 요청이 늦게 닿음, 시간표 파일이 깨짐.
 """
+import json
 import shutil
 import sqlite3
 import sys
@@ -436,6 +437,7 @@ class BrokenDatabaseTests(fixtures.Base):
     def test_main_tells_once_the_window_is_open(self):
         app, win, timer = mock.Mock(), mock.Mock(), mock.Mock()
         app.exec.return_value = 0
+        app.primaryScreen.return_value = None
 
         def open_database(_schema, ask_choice=None, on_broken=None):
             on_broken(True)
@@ -457,6 +459,7 @@ class BrokenDatabaseTests(fixtures.Base):
             win.show.assert_called_once_with()
             timer.singleShot.assert_called_once()
             timer.singleShot.call_args.args[1]()
+        self.assertTrue(json.loads((self.local / "run.json").read_text(encoding="utf-8"))["clean"])
         notify.assert_called_once()
         self.assertEqual(notify.call_args.args[2], "클라우드에 있는 시간표로 되살렸어요.\n"
                                                    "설정에서 ‘이 기기에서 종 울리기’를 확인하세요.")
