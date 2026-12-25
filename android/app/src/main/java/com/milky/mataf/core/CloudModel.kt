@@ -661,7 +661,9 @@ object CloudModel {
             val t = TimeUtil.at(day, hhmm)
             t.isAfter(pressed) && !t.isAfter(now) && fired(day)
         }
-        return if (rang) RingPlan(false, null) else RingPlan(true, nextOccurrence(mask, hhmm, pressed) { fired(it) || blocked(it) })
+        if (rang) return RingPlan(false, null)
+        // 가리킨 종이 이미 미리 울림이면 울리기만 한다 (다음 수업일 종까지 빠지지 않게)
+        return RingPlan(true, nextOccurrence(mask, hhmm, pressed, blocked)?.takeUnless(fired))
     }
 
     // ---------------------------------------------------------------- 주소

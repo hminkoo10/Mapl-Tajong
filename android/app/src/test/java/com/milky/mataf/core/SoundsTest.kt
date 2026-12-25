@@ -30,5 +30,8 @@ class SoundsTest {
         assertEquals("기기 음량 0", scheduledRingDetail(null, silent = true))
         assertEquals("", scheduledRingDetail(null, silent = false))
         assertEquals("파일 없음", scheduledRingDetail("파일 없음", silent = true))
+        assertEquals(NO_SOUND_FILE, scheduledRingDetail(null, silent = false, note = NO_SOUND_FILE))
+        assertEquals("기기 음량 0 · $NO_SOUND_FILE", scheduledRingDetail(null, silent = true, note = NO_SOUND_FILE))
+        assertEquals("재생 오류", scheduledRingDetail("재생 오류", silent = false, note = NO_SOUND_FILE))
     }
 }

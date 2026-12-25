@@ -33,4 +33,14 @@ class RingRecoveryTest {
         markAndRing({ done += "표시" }) { done += "울림" }
         assertEquals(listOf("표시", "울림"), done)
     }
+
+    @Test
+    fun bellWithoutItsSoundFileRingsTheDefaultBell() {
+        val opened = { it: String -> it in setOf("학교종", "기본 종") }
+        assertEquals("학교종", openOrDefault("학교종", opened) { done += "기본 종을 엶"; "기본 종" })
+        assertEquals(emptyList<String>(), done)
+        assertEquals("기본 종", openOrDefault("없는 파일", opened) { "기본 종" })
+        assertEquals("없는 파일", openOrDefault("없는 파일", opened) { "열지 못한 기본 종" })
+        assertEquals("없는 파일", openOrDefault("없는 파일", opened) { throw IllegalStateException("저장 공간") })
+    }
 }

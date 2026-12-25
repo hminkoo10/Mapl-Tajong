@@ -31,6 +31,9 @@ internal fun silentVolume(fixed: Boolean, volume: Int): Boolean = !fixed && volu
 object Sounds {
     val SUPPORTED = setOf("wav", "mp3", "ogg", "m4a", "aac", "flac", "opus", "webm", "3gp", "mp4")
 
+    /** 앱에 든 기본 종 (BellPlayer 가 파일로 풀지 않고 앱에서 바로 연다 → 저장 공간이 꽉 차도 울린다) */
+    const val DEFAULT_BELL = "assets/sounds/bell1.wav"
+
     fun dir(ctx: Context): File = File(ctx.filesDir, "sounds").apply { mkdirs() }
 
     fun file(ctx: Context, fileName: String): File = File(dir(ctx), File(fileName).name)
@@ -148,7 +151,9 @@ class BellPlayer(private val ctx: Context) {
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
             )
             p.setWakeMode(ctx, PowerManager.PARTIAL_WAKE_LOCK)
-            p.setDataSource(path)
+            if (path == Sounds.DEFAULT_BELL) ctx.assets.openFd(path.removePrefix("assets/")).use {
+                p.setDataSource(it.fileDescriptor, it.startOffset, it.length)
+            } else p.setDataSource(path)
             p.prepare()
             val v = volume.coerceIn(0.0, 2.0)
             p.setVolume(v.coerceAtMost(1.0).toFloat(), v.coerceAtMost(1.0).toFloat())

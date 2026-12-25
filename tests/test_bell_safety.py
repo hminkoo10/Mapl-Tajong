@@ -151,6 +151,25 @@ class MissedTests(BellBase):
         self.assertEqual(self.sch.next_event.run_at, datetime(2026, 11, 4, 9, 0))
 
 
+class TodayResultTests(BellBase):
+    def results(self, mine, others):
+        for hms, result in mine:
+            repo.insert_log(self.conn, f"{TODAY} {hms}", 7, "1교시", "bell1", result, "")
+        self.sch.remote_logs = lambda _d: [{"occurred_at": f"{TODAY} {hms}", "schedule_id": 7, "schedule_name": "1교시",
+                                            "result": result, "device_name": "교실 PC"} for hms, result in others]
+        return self.sch.today_results(TODAY)[7]
+
+    def test_missed_after_waking_does_not_hide_the_other_devices_ring(self):
+        self.assertEqual(self.results([("18:00:00", "MISSED")], [("13:00:00", "PLAYED")]), ("PLAYED", "교실 PC"))
+
+    def test_yesterdays_missed_bell_does_not_hide_todays_ring(self):
+        self.assertEqual(self.results([("09:00:00", "MISSED"), ("19:00:00", "MISSED")], [("18:30:00", "PLAYED")]),
+                         ("PLAYED", "교실 PC"))
+
+    def test_missed_everywhere_stays_missed(self):
+        self.assertEqual(self.results([("18:00:00", "MISSED")], []), ("MISSED", None))
+
+
 class DefaultSoundTests(BellBase):
     def test_missing_or_empty_file_rings_default_bell(self):
         (paths.sounds_dir() / "rest.wav").unlink()
@@ -205,6 +224,31 @@ class LateRequestTests(BellBase):
         self.tick("09:00:03")
         self.assertEqual(len(self.player.played), 1)
 
+    def test_same_bell_asked_twice_leaves_tomorrows_bell(self):
+        for hms in ("08:55:00", "08:56:00"):           # 되돌린 뒤 다시 누름, 두 사람이 따로 누름
+            self.at(hms)
+            ev = self.sch.mark_schedule_fired(7, datetime(2026, 11, 3, *map(int, hms.split(":"))))
+            self.assertEqual(ev.run_at, datetime(2026, 11, 3, 9, 0))
+            self.assertTrue(self.sch.ring_event(ev, "forced · 원장님 폰"))
+            self.assertEqual(fixtures.overrides(self.conn), [(TODAY, 7, "FIRED_ONCE")])
+        self.tick("09:00:00")
+        self.assertEqual(len(self.player.played), 2)   # 제시각에는 또 울리지 않음
+        self.tick("23:00:00")
+        self.tick("09:00:00", day=4)
+        self.assertEqual(self.logs()[-1], (7, "PLAYED", ""))
+
+    def test_bell_that_failed_early_rings_at_its_time(self):
+        play = self.player.play
+        self.player.play = mock.Mock(side_effect=RuntimeError("스피커 없음"))
+        ev = self.sch.ring_next_now(ring=False)        # 홈의 '다음 종 지금 울리기'처럼
+        self.assertFalse(self.sch.ring_event(ev))
+        self.assertEqual(fixtures.overrides(self.conn), [])
+        self.assertEqual(self.sch.next_event.run_at, datetime(2026, 11, 3, 9, 0))
+        self.player.play = play
+        for hms in ("09:00:00", "09:00:01"):
+            self.tick(hms)
+        self.assertEqual(self.logs(), [(7, "FAILED", "forced · 스피커 없음"), (7, "PLAYED", "")])
+
     def test_failed_request_does_not_say_it_rang(self):
         notices = []
         sync = cloud_sync.CloudSync(self.conn, self.data, "devB", "강의실 PC", self.sch)
@@ -225,9 +269,10 @@ class AlertTests(unittest.TestCase):
     def window(self, active=False, missed=(), remote=()):
         w = SimpleNamespace(isActiveWindow=lambda: active, tray=mock.Mock(), ctx=mock.Mock(),
                             _told_no_file=set(), scheduler=SimpleNamespace(missed=list(missed)),
-                            sync=SimpleNamespace(remote_logs_on=lambda _d: list(remote)))
+                            sync=SimpleNamespace(remote_rows=lambda: list(remote), remote_logs_on=lambda d: [
+                                r for r in remote if r["occurred_at"].startswith(d)]))
         w._alert = lambda text: MainWindow._alert(w, text)
-        w._alert_missed = lambda: MainWindow._alert_missed(w)
+        w._alert_missed = lambda missed: MainWindow._alert_missed(w, missed)
         return w
 
     def tray_texts(self, w):
@@ -268,13 +313,33 @@ class AlertTests(unittest.TestCase):
                 self.assertEqual(self.tray_texts(w), [head + text])
 
     def test_bells_rung_by_another_device_are_not_told(self):
-        missed = [self.event(), self.event(9, "2교시", 50)]
-        rang = [{"schedule_id": 7, "result": "PLAYED"}, {"schedule_id": 9, "result": "FAILED"}]
-        w = self.window(missed=missed, remote=rang)
-        MainWindow._on_bell_event(w, "missed", missed[0])
-        self.assertEqual(self.tray_texts(w), ["이 컴퓨터가 잠들었거나 잠깐 멈춰서 오전 9:50 2교시 종을 놓쳤어요."])
-        w = self.window(missed=missed[:1], remote=rang)
-        MainWindow._on_bell_event(w, "missed", missed[0])
+        for days in (0, 1):                            # 오늘 종도, 어제 저녁에 덮고 오늘 연 때도
+            with self.subTest(days=days):
+                missed = [self.event(minutes=-1440 * days), self.event(9, "2교시", 50)]
+                rang = [{"schedule_id": ev.schedule_id, "result": result, "occurred_at": f"{ev.run_at:%Y-%m-%d %H:%M:%S}"}
+                        for ev, result in zip(missed, ("PLAYED", "FAILED"))]
+                w = self.window(remote=rang)
+                MainWindow._alert_missed(w, missed)
+                self.assertEqual(self.tray_texts(w), ["이 컴퓨터가 잠들었거나 잠깐 멈춰서 오전 9:50 2교시 종을 놓쳤어요."])
+                w = self.window(remote=rang)
+                MainWindow._alert_missed(w, missed[:1])
+                w.tray.showMessage.assert_not_called()
+
+    def test_other_devices_logs_are_waited_for_after_waking(self):
+        missed = [self.event()]
+        remote = [{"schedule_id": 9, "result": "PLAYED", "occurred_at": "2026-01-05 09:50:00"}]
+        w = self.window(missed=missed, remote=remote)
+        with mock.patch.object(main_window, "QTimer") as timer:
+            MainWindow._on_bell_event(w, "missed", missed[0])
+        w.tray.showMessage.assert_not_called()
+        ms, tell = timer.singleShot.call_args.args
+        self.assertEqual(ms, 120000)
+        w.scheduler.missed = []
+        tell()                                         # 그사이 온 기록이 없으면 알린다
+        self.assertEqual(self.tray_texts(w), ["이 컴퓨터가 잠들었거나 잠깐 멈춰서 오전 9:00 1교시 종을 놓쳤어요."])
+        remote.append({"schedule_id": 7, "result": "PLAYED", "occurred_at": f"{self.nine:%Y-%m-%d %H:%M:%S}"})
+        w = self.window(missed=missed, remote=remote)
+        MainWindow._alert_missed(w, missed)            # 그사이 다른 기기의 '울림'이 왔으면 알리지 않는다
         w.tray.showMessage.assert_not_called()
 
     def test_keep_awake_only_when_it_changes(self):

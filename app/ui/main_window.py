@@ -194,13 +194,19 @@ class MainWindow(QMainWindow):
                 self._told_no_file.add(key)
                 self._alert("종소리 파일이 없어서 기본 종으로 울렸어요. 종소리 화면을 확인하세요.")
         elif kind == "missed":
-            self._alert_missed()
+            missed = list(self.scheduler.missed)
+            if self.sync is not None and self.sync.remote_rows():
+                # 잠든 사이 다른 기기가 울린 기록은 깨어나고 조금 뒤에 들어온다
+                QTimer.singleShot(120_000, lambda: self._alert_missed(missed))
+            else:
+                self._alert_missed(missed)
 
-    def _alert_missed(self):
+    def _alert_missed(self, missed):
         now = datetime.now()
-        rows = self.sync.remote_logs_on(now.strftime("%Y-%m-%d")) if self.sync is not None else []
-        played = {r["schedule_id"] for r in rows if r["result"] == "PLAYED"}
-        missed = [ev for ev in self.scheduler.missed if ev.schedule_id not in played]   # 다른 기기가 울린 종은 빼고
+        if self.sync is not None:   # 다른 기기가 울린 종은 빼고 (종마다 그 날짜의 기록으로)
+            days = {ev.run_at.strftime("%Y-%m-%d") for ev in missed}
+            played = {(r["schedule_id"], d) for d in days for r in self.sync.remote_logs_on(d) if r["result"] == "PLAYED"}
+            missed = [ev for ev in missed if (ev.schedule_id, ev.run_at.strftime("%Y-%m-%d")) not in played]
         if not missed:
             return
         first = f"{ampm(missed[0].run_at)} {missed[0].name}"

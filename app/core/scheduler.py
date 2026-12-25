@@ -145,14 +145,21 @@ class Scheduler:
             run_at = self._next_run_of(s, now)
         ev = NextEvent(int(s["id"]), str(s["name"]), run_at or now, str(s["sound_name"]), str(s["sound_file_name"]),
                        _volume_of(s))
-        if run_at is not None:
+        # 가리킨 종이 이미 미리 울림이면 울리기만 한다 (다음 수업일 종까지 빠지지 않게)
+        if run_at is not None and not repo.has_override(self.conn, self._date_of(ev), ev.schedule_id, "FIRED_ONCE"):
             repo.add_override(self.conn, self._date_of(ev), ev.schedule_id, "FIRED_ONCE", "forced")
         self.recompute_next()
         return ev
 
     def ring_event(self, ev, detail="forced"):
         """울린 것으로 표시해 둔 종을 지금 울린다 (울리기 요청의 ring_at 에). 소리를 냈으면 True."""
-        return self._ring(ev, forced=True, detail=detail)
+        ok = self._ring(ev, forced=True, detail=detail)
+        if not ok and ev.run_at > datetime.now():   # 못 울렸으니 제시각에 울리게 표시를 지운다
+            try:
+                self.undo(ev.schedule_id, self._date_of(ev), "FIRED_ONCE")
+            except sqlite3.Error:
+                self._rollback()
+        return ok
 
     def ring_sound(self, sound, detail="forced"):
         """시간표 없이 직접 울린 종도 기록한다. 들어보기에서는 부르지 않는다."""
@@ -160,7 +167,7 @@ class Scheduler:
         self._ring(ev, forced=True, detail=detail, raise_on_error=True)
 
     def _next_run_of(self, s, now):
-        """그 일정이 다음에 울릴 때 (8일 안에 없으면 None)"""
+        """그 일정의 다음 차례. 이미 미리 울린 날도 그대로 돌려준다 (8일 안에 없으면 None)"""
         ov = repo.overrides_between(self.conn, now.strftime("%Y-%m-%d"),
                                     (now + timedelta(days=7)).strftime("%Y-%m-%d"))
         for day_offset in range(0, 8):
@@ -173,7 +180,7 @@ class Scheduler:
             date_str = base.strftime("%Y-%m-%d")
             if "PAUSE_DAY" in ov.get((date_str, 0), ()):
                 continue
-            if {"SKIP_ONCE", "FIRED_ONCE"}.intersection(ov.get((date_str, int(s["id"])), ())):
+            if "SKIP_ONCE" in ov.get((date_str, int(s["id"])), ()):
                 continue
             return run_at
         return None
@@ -416,10 +423,13 @@ class Scheduler:
             if r["schedule_id"] is None:
                 continue
             sid = int(r["schedule_id"])
+            missed = r["result"] == "MISSED"
+            if missed and out.get(sid, (None,))[0] == "PLAYED":
+                continue   # 한 기기라도 울렸으면 '울림'
             mine = r.get("device_name") is None
             if mine or sid not in own:   # 이 기기 기록이 있으면 그것을 보여 준다
                 out[sid] = (r["result"], r.get("device_name"))
-            if mine:
+            if mine and not missed:   # 어제 종의 '놓침'이 오늘 다른 기기의 '울림'을 막지 않게
                 own.add(sid)
         return out
 

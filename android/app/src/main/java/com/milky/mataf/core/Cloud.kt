@@ -460,7 +460,7 @@ object Cloud {
             st.base[p] = Base(r.rev, sha)
             st.cache[fn] = CloudModel.FileSig(f.length(), f.lastModified(), sha)
         } catch (e: CloudError) {
-            if (e.status == 401 || e.offline) throw e   // 그 밖(서버에 파일 없음 등)은 건너뛴다. 울릴 때 파일이 없으면 '실패'로 남는다
+            if (e.status == 401 || e.offline) throw e   // 그 밖(서버에 파일 없음 등)은 건너뛴다. 울릴 때 파일이 없으면 기본 종으로 울린다
         }
     }
 

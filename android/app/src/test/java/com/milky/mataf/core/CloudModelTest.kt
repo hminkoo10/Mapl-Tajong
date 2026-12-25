@@ -314,8 +314,8 @@ class CloudModelTest {
         assertEquals(CloudModel.RingPlan(true, mon), plan("2026-11-02T09:58:00", "2026-11-02T09:58:01"))
         // 오늘 종이 끝난 뒤에 누르면 다음 날 종을 미리 울린 것
         assertEquals(CloudModel.RingPlan(true, mon.plusDays(1)), plan("2026-11-02T10:00:10", "2026-11-02T10:00:30", "2026-11-02"))
-        // 하루 한 번뿐인 종을 두 번 누르면 두 번째는 다음 날 것
-        assertEquals(CloudModel.RingPlan(true, mon.plusDays(1)), plan("2026-11-02T09:50:00", "2026-11-02T09:50:01", "2026-11-02"))
+        // 이미 미리 울린 종을 또 누르면 (되돌린 뒤 다시, 두 사람이 따로) 울리기만 하고 다음 날 종은 그대로
+        assertEquals(CloudModel.RingPlan(true, null), plan("2026-11-02T09:50:00", "2026-11-02T09:50:01", "2026-11-02"))
         // 누른 기기의 시계가 빠르거나 누른 때를 모르면 지금부터
         assertEquals(CloudModel.RingPlan(true, mon), plan("2026-11-02T10:00:20", "2026-11-02T09:59:30"))
         assertEquals(CloudModel.RingPlan(true, mon), plan(null, "2026-11-02T09:59:30"))

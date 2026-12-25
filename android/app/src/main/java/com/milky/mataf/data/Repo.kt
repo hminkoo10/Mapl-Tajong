@@ -81,14 +81,14 @@ internal fun countRings(played: List<LogEntry>): Int = played.distinctBy { Tripl
 
 /**
  * 일정마다 보여 줄 결과 (시각, 일정 id, 결과와 기기 이름) → 일정 id 마다 하나. 이 기기 기록이 있으면 그것, 없으면 다른 기기 것.
- * 여럿이면 마지막 것, 같은 시각이면 '울림' (데스크톱 today_results 와 같은 규칙)
+ * 여럿이면 마지막 것, 같은 시각이면 '울림'. '놓침'은 '울림'을 덮지 않는다 (데스크톱 today_results 와 같은 규칙)
  */
 internal fun mergeResults(mine: List<Triple<String, Long, Pair<String, String>>>,
                           others: List<Triple<String, Long, Pair<String, String>>>): Map<Long, Pair<String, String>> {
-    val own = mine.map { it.second }.toSet()
+    val own = mine.filter { it.third.first != "MISSED" }.map { it.second }.toSet()
     return buildMap {
         (mine + others.filter { it.second !in own }).sortedWith(compareBy({ it.first }, { it.third.first == "PLAYED" }))
-            .forEach { put(it.second, it.third) }
+            .forEach { if (it.third.first != "MISSED" || this[it.second]?.first != "PLAYED") put(it.second, it.third) }
     }
 }
 

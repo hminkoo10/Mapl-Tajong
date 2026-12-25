@@ -25,6 +25,18 @@ class LogRulesTest {
     }
 
     @Test
+    fun missedAfterWakingDoesNotHideAnotherDevicesRing() {
+        val rang = mapOf(1L to ("PLAYED" to "교실 PC"))
+        assertEquals(rang, mergeResults(listOf(row("18:00:00", 1, "MISSED")), listOf(row("13:00:00", 1, "PLAYED", "교실 PC"))))
+        // 종을 울리지 않는 기기에서 볼 때 (노트북이 깨어나 '놓침'을 나중에 적음)
+        assertEquals(rang, mergeResults(emptyList(), listOf(row("13:00:00", 1, "PLAYED", "교실 PC"), row("18:00:00", 1, "MISSED", "원장님 노트북"))))
+        // 어제 종의 '놓침'이 오늘 아침에 적혔어도 오늘 저녁 울림이 보인다
+        assertEquals(rang, mergeResults(listOf(row("09:00:00", 1, "MISSED"), row("19:00:00", 1, "MISSED")),
+            listOf(row("18:30:00", 1, "PLAYED", "교실 PC"))))
+        assertEquals(mapOf(1L to ("MISSED" to "")), mergeResults(listOf(row("18:00:00", 1, "MISSED")), emptyList()))
+    }
+
+    @Test
     fun withoutOwnResultTheLastOneWinsAndRingWinsTies() {
         val others = listOf(row("10:00:00", 1, "PLAYED", "2층 태블릿"), row("10:00:00", 1, "FAILED", "교무실 PC"),
             row("10:50:00", 2, "MISSED", "교무실 PC"), row("10:51:00", 2, "PLAYED", "2층 태블릿"))
