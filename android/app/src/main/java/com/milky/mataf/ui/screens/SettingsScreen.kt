@@ -60,6 +60,7 @@ import com.milky.mataf.ui.theme.text
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -112,8 +113,7 @@ fun SettingsScreen(extra: @Composable () -> Unit = {}) {
             }
         }
     }
-    val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+    val openBackup: (Uri) -> Unit = { uri ->
         scope.launch {
             try {
                 val m = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)!!.use { Backup.readManifest(it) } }
@@ -123,6 +123,8 @@ fun SettingsScreen(extra: @Composable () -> Unit = {}) {
             }
         }
     }
+    val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(openBackup) }
+    val beforeCloud = remember(version, tick) { Backup.beforeCloud(File(ctx.filesDir, "backups")) }
     val csvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
@@ -142,7 +144,7 @@ fun SettingsScreen(extra: @Composable () -> Unit = {}) {
         ConfirmDialog("백업을 불러올까요?",
             "${m.createdAt.take(16)}에 만든 백업이에요.\n" +
                 "일정 ${c["schedules"] ?: 0}개 · 세트 ${c["schedule_sets"] ?: 0}개 · 종소리 ${c["sounds"] ?: 0}개\n\n" +
-                "지금 시간표와 종소리는 백업 내용으로 바뀌어요. 기록은 그대로예요.",
+                "지금 시간표와 종소리는 백업 내용으로 바뀌어요. 연결된 모든 기기 시간표도 바뀌어요. 기록은 그대로예요.",
             "불러오기", {
                 BellService.stop(ctx)
                 Preview.stop()
@@ -236,6 +238,12 @@ fun SettingsScreen(extra: @Composable () -> Unit = {}) {
                 Btn("불러오기", {
                     restoreLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
                 }, small = true)
+            }
+            if (beforeCloud != null) {
+                Divider()
+                SettingRow("연결하기 전 시간표", "클라우드 시간표로 바꾸기 전에 저장했어요.") {
+                    Btn("불러오기", { openBackup(Uri.fromFile(beforeCloud)) }, small = true)
+                }
             }
             Divider()
             SettingRow("시간표를 엑셀로", " ") {

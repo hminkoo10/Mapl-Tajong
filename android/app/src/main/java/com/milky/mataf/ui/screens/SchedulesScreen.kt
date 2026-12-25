@@ -75,6 +75,10 @@ import com.milky.mataf.ui.theme.text
 
 private fun changed(ctx: android.content.Context) = Alarms.reschedule(ctx)
 
+/** 방금 저장한 일정(id)과 같은 요일·시각에 켜져 있는 다른 일정 (종은 한 번에 하나만 울린다) */
+internal fun sameTime(all: List<Schedule>, id: Long, mask: Int, hhmm: String): Schedule? =
+    all.firstOrNull { it.id != id && it.enabled && it.hhmm == hhmm && (it.mask and mask) != 0 }
+
 @Composable
 fun SchedulesScreen(onSelectionBarHeightChanged: (Dp) -> Unit = {}) {
     val ctx = LocalContext.current
@@ -188,11 +192,14 @@ fun SchedulesScreen(onSelectionBarHeightChanged: (Dp) -> Unit = {}) {
     if (adding || editing != null) {
         ScheduleEditor(editing, onDismiss = { adding = false; editing = null }) { name, mask, hhmm, soundId, vol, en ->
             val e = editing
-            if (e == null) repo.insertSchedule(activeId, name, mask, hhmm, soundId, vol, en)
-            else repo.updateSchedule(e.id, name, mask, hhmm, soundId, vol, en)
+            val id = if (e == null) repo.insertSchedule(activeId, name, mask, hhmm, soundId, vol, en)
+                else e.id.also { repo.updateSchedule(it, name, mask, hhmm, soundId, vol, en) }
             adding = false; editing = null
             changed(ctx)
-            Toasts.show(if (e == null) "일정을 추가했어요" else "저장했어요", "success")
+            val saved = if (e == null) "일정을 추가했어요" else "저장했어요"
+            val same = if (en) sameTime(repo.schedules(activeId), id, mask, hhmm) else null
+            if (same == null) Toasts.show(saved, "success")
+            else Toasts.show("$saved. 같은 시간에 ‘${same.name}’도 있어서 종은 하나만 울려요", "warning")
         }
     }
     if (batch) {

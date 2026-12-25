@@ -63,6 +63,7 @@ import com.milky.mataf.core.AppEvents
 import com.milky.mataf.core.BellService
 import com.milky.mataf.core.Cloud
 import com.milky.mataf.core.Scheduler
+import com.milky.mataf.core.Sounds
 import com.milky.mataf.core.TodayEvent
 import com.milky.mataf.data.Repo
 import com.milky.mataf.data.TimeUtil
@@ -88,6 +89,11 @@ val STATUS = mapOf(
     "passed" to ("지남" to C.grey400), "next" to ("다음" to C.accent), "upcoming" to ("예정" to C.grey500),
     "paused" to ("쉼" to C.grey400),
 )
+
+/** 건너뛰기·미리 울림을 되돌린 뒤 알리는 글. 미리 울림 표시는 기기마다 따로라서 다른 기기 것은 그대로다 */
+internal fun undoneText(action: String): String =
+    if (action == Scheduler.SKIP) "건너뛰기를 취소했어요. 정해진 시간에 울려요"
+    else "이 기기에서만 되돌렸어요. 다른 기기에서는 이 종이 정해진 시간에 울리지 않아요"
 
 @Composable
 fun rememberNow(): LocalDateTime {
@@ -117,6 +123,7 @@ fun HomeScreen() {
     val played = remember(version, minute) { repo.countPlayed(now.toLocalDate()) }
     val setName = remember(version) { repo.sets().firstOrNull { it.id == repo.activeSetId() }?.name ?: "" }
     val ringsHere = remember(version) { Cloud.ringsHere(repo) }
+    val silent = remember(now) { Sounds.silent(ctx) }
     val account by Cloud.status.collectAsState()
     val wide = isWide()
 
@@ -145,9 +152,7 @@ fun HomeScreen() {
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text("이 기기에서는 종을 울리지 않아요", style = text(14, FontWeight.SemiBold))
-                        Text(if (Cloud.isLoggedIn()) "‘지금 울리기’는 다른 기기에서 울려요."
-                            else "설정에서 ‘이 기기에서 종 울리기’를 켜세요.",
-                            style = text(13, color = C.grey600))
+                        Text("이 기기에서도 울리려면 설정에서 ‘이 기기에서 종 울리기’를 켜세요.", style = text(13, color = C.grey600))
                     }
                 }
             }
@@ -158,9 +163,22 @@ fun HomeScreen() {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Warning, null, tint = C.warning)
                     Spacer(Modifier.width(10.dp))
-                    Text("정시 타종에는 ‘알람 및 리마인더’ 허용이 필요해요.", style = text(14, FontWeight.Medium),
+                    Text("‘알람 및 리마인더’를 허용하지 않으면 종이 늦거나 안 울릴 수 있어요.", style = text(14, FontWeight.Medium),
                         modifier = Modifier.weight(1f))
                     Btn("허용하기", { Alarms.openExactSettings(ctx) }, small = true, style = BtnStyle.Soft)
+                }
+            }
+        }
+
+        if (ringsHere && silent) {
+            Card(padding = 16.dp) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Warning, null, tint = C.warning)
+                    Spacer(Modifier.width(10.dp))
+                    Text("기기 음량이 0이라 종이 들리지 않아요.", style = text(14, FontWeight.Medium), modifier = Modifier.weight(1f))
+                    Btn("소리 켜기", {
+                        if (!Sounds.unmute(ctx)) Toasts.show("소리를 켜지 못했어요. 기기 옆 음량 단추로 켜 주세요.", "warning")
+                    }, small = true, style = BtnStyle.Soft)
                 }
             }
         }
@@ -169,7 +187,7 @@ fun HomeScreen() {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 NextCard(next, now, setName, today)
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ActionTile(Icons.Rounded.NotificationsActive, "다음 종 지금 울리기",
+                    ActionTile(Icons.Rounded.NotificationsActive, "다음 종\n지금 울리기",
                         if (ringsHere) "모든 기기에서 함께 울려요" else "종을 울리는 기기에서 울려요",
                         Modifier.weight(1f), enabled = next != null) {
                         val r = Scheduler.ringNextNow(ctx)
@@ -180,13 +198,14 @@ fun HomeScreen() {
                                 // 이 기기에서만 거둔다 (이미 요청을 받은 다른 기기는 울린다)
                                 BellService.cancelAt(ctx, req.id)
                                 BellService.stop(ctx)
-                                Scheduler.undo(ctx, ev.scheduleId, ev.runAt.toLocalDate(), Scheduler.FIRED)
+                                if (Scheduler.undo(ctx, ev.scheduleId, ev.runAt.toLocalDate(), Scheduler.FIRED))
+                                    Toasts.show(undoneText(Scheduler.FIRED))
                             } else Toasts.show("$what 종을 울리는 기기에서 울려요", "success")
                         } else if (!Cloud.isLoggedIn()) {
                             Toasts.show("다른 기기에서 울리려면 클라우드에 로그인하세요.", "warning")
                         }
                     }
-                    ActionTile(Icons.Rounded.SkipNext, "다음 종 건너뛰기", "이번 한 번만 울리지 않아요", Modifier.weight(1f),
+                    ActionTile(Icons.Rounded.SkipNext, "다음 종\n건너뛰기", "이번 한 번만 울리지 않아요", Modifier.weight(1f),
                         enabled = next != null) {
                         val ev = Scheduler.skipNext(ctx)
                         if (ev != null) Toasts.show("${TimeUtil.ampm(ev.runAt.toLocalTime())} ${ev.name} 종은 이번에 건너뛸게요", "info",
@@ -300,16 +319,19 @@ fun CountdownRing(progress: Float, center: String, sub: String, urgent: Boolean,
 @Composable
 private fun ActionTile(icon: ImageVector, title: String, desc: String, modifier: Modifier, enabled: Boolean = true, onClick: () -> Unit) {
     Row(
-        modifier.clip(RoundedCornerShape(20.dp)).background(Color.White).clickable(enabled = enabled, onClick = onClick).padding(16.dp),
+        modifier.clip(RoundedCornerShape(20.dp)).background(Color.White).clickable(enabled = enabled, onClick = onClick)
+            .padding(start = 12.dp, end = 8.dp, top = 16.dp, bottom = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(40.dp).clip(CircleShape).background(if (enabled) C.accentSofter else C.grey100), contentAlignment = Alignment.Center) {
             Icon(icon, null, tint = if (enabled) C.accent else C.grey400, modifier = Modifier.size(22.dp))
         }
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(8.dp))
+        // 폭 360dp 휴대폰에서는 글자 자리가 90dp뿐이라 한 줄로는 두 단추가 똑같이 '다음 종…'으로 잘린다
         Column {
-            Text(title, style = text(15, FontWeight.Bold, if (enabled) C.grey900 else C.grey400), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(desc, style = text(12, color = if (enabled) C.grey500 else C.grey300), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, style = text(15, FontWeight.Bold, if (enabled) C.grey900 else C.grey400), maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (desc.isNotEmpty()) Text(desc, style = text(12, color = if (enabled) C.grey500 else C.grey300), maxLines = 3,
+                overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -356,8 +378,7 @@ private fun TodayCard(events: List<TodayEvent>, played: Int, pauseDay: Boolean, 
         Spacer(Modifier.height(8.dp))
         if (events.isEmpty()) Empty("오늘은 울릴 종이 없어요")
         events.forEach { ev -> TodayRow(ev, now, ringsHere) { action ->
-            if (Scheduler.undo(ctx, ev.scheduleId, ev.date, action)) Toasts.show(
-                if (action == Scheduler.SKIP) "건너뛰기를 취소했어요. 정해진 시간에 울려요" else "정해진 시간에 다시 울려요", "success")
+            if (Scheduler.undo(ctx, ev.scheduleId, ev.date, action)) Toasts.show(undoneText(action), "success")
         } }
         Spacer(Modifier.height(10.dp))
         Box(Modifier.fillMaxWidth().height(1.dp).background(C.grey100))
