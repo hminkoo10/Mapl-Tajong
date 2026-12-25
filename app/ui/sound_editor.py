@@ -605,6 +605,8 @@ class SoundEditorDialog(BaseDialog):
             return str(out)
 
         def done(path):
+            if getattr(self, "_closed", False):   # 준비하는 동안 창을 닫았으면 틀지 않는다
+                return
             try:
                 self.btn_play.setEnabled(True)
                 self.ctx.player.play(path, 1.0, "미리듣기")
@@ -645,6 +647,14 @@ class SoundEditorDialog(BaseDialog):
         self.wave.playhead = None
         self.wave.update()
 
+    def _stop_preview(self):
+        """이 창에서 튼 미리듣기만 멈춘다 (그 사이 울리기 시작한 종은 그대로 둔다)."""
+        if self._preview_path is not None and self.ctx.player.current_path == self._preview_path:
+            self.ctx.player.stop()
+        self._play_t0 = None
+        self.wave.playhead = None
+        self.wave.update()
+
     # ---------- 저장 ----------
     def validate(self):
         if self._loading:
@@ -660,7 +670,7 @@ class SoundEditorDialog(BaseDialog):
         if err:
             self.show_error(err)
             return
-        self._stop()
+        self._stop_preview()
         name = self.name_edit.text().strip()
         params = self.params()
         dur = self.wave.duration
@@ -715,7 +725,7 @@ class SoundEditorDialog(BaseDialog):
     def _restore(self):
         if not confirm(self, "원본으로 되돌릴까요?", "처음 넣었던 소리로 돌아가요.", "되돌리기", danger=False):
             return
-        self._stop()
+        self._stop_preview()
         sound_files.restore_original(self.ctx.conn, self.ctx.player, self.sound_row)
         self.result_id = int(self.sound_row["id"])
         self.ctx.toast("원본으로 되돌렸어요", "success")
@@ -727,7 +737,8 @@ class SoundEditorDialog(BaseDialog):
         super().reject()
 
     def done(self, r):
-        self._stop()
+        self._closed = True
+        self._stop_preview()
         self._ph.unsubscribe(self)
         super().done(r)
 

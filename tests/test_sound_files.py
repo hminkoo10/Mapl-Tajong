@@ -5,6 +5,7 @@
 import math
 import re
 import shutil
+import sqlite3
 import struct
 import sys
 import tempfile
@@ -18,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from app.core import ffmpeg, paths, sound_files  # noqa: E402
+from app.data import repo  # noqa: E402
+from app.data.db import init_schema  # noqa: E402
 
 BELL = ROOT / "app" / "assets" / "sounds" / "bell1.wav"
 
@@ -95,6 +98,54 @@ class AtomicWriteTests(unittest.TestCase):
         (self.sounds / "crash.wav.tmp").write_bytes(b"half")
         self.assertEqual(sound_files.remove_leftover_tmp(self.sounds), 1)
         self.assertEqual(sorted(p.name for p in self.sounds.iterdir()), ["keep.wav"])
+
+
+class RestoreOriginalTests(unittest.TestCase):
+    """띵동.mp3 를 다듬어 띵동.wav 가 된 종소리 A 를 원본으로 되돌리기"""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="tajong_orig_"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        paths.configure(self.tmp / "sync", self.tmp / "local")
+        self.sounds = paths.sounds_dir()
+        self.conn = sqlite3.connect(":memory:")
+        self.addCleanup(self.conn.close)
+        self.conn.row_factory = sqlite3.Row
+        init_schema(self.conn, (ROOT / "app/data/schema.sql").read_text(encoding="utf-8"))
+        self.conn.execute("INSERT INTO sounds(id, name, file_name) VALUES(1, 'A', '띵동.wav')")
+        self.conn.commit()
+        (self.sounds / "띵동.wav").write_bytes(b"A edited")
+        self.bak = paths.originals_dir() / "1__띵동.mp3"
+        self.bak.write_bytes(b"A original")
+
+    def restore(self):
+        return sound_files.restore_original(self.conn, mock.Mock(), repo.get_sound(self.conn, 1))
+
+    def files(self):
+        return {p.name: p.read_bytes() for p in self.sounds.iterdir()}
+
+    def file_name(self):
+        return repo.get_sound(self.conn, 1)["file_name"]
+
+    def test_goes_back_to_the_first_name(self):
+        self.assertTrue(self.restore())
+        self.assertEqual(self.files(), {"띵동.mp3": b"A original"})
+        self.assertEqual(self.file_name(), "띵동.mp3")
+        self.assertFalse(self.bak.exists())
+
+    def test_does_not_overwrite_another_sound_with_that_name(self):
+        (self.sounds / "띵동.mp3").write_bytes(b"B")       # 그 뒤 새로 넣은 다른 종소리
+        self.assertTrue(self.restore())
+        self.assertEqual(self.files(), {"띵동.mp3": b"B", "띵동_2.mp3": b"A original"})
+        self.assertEqual(self.file_name(), "띵동_2.mp3")
+
+    def test_copy_failure_keeps_the_sound(self):
+        with mock.patch.object(sound_files, "copy_atomic", side_effect=OSError("disk full")), \
+                self.assertRaises(OSError):
+            self.restore()
+        self.assertEqual(self.files(), {"띵동.wav": b"A edited"})
+        self.assertEqual(self.file_name(), "띵동.wav")
+        self.assertTrue(self.bak.exists())
 
 
 def _probe(path):

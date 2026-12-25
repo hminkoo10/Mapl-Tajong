@@ -110,7 +110,7 @@ class MainWindow(QMainWindow):
         self._tooltip = ""
         self._on_timer()
 
-        self.setMinimumSize(1060, 700)
+        self.setMinimumSize(1060, 620)
         self._revealed = False
 
     def showEvent(self, e):

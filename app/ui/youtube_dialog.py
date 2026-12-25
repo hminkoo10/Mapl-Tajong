@@ -263,7 +263,7 @@ class YoutubeDialog(BaseDialog):
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
-        self.scroll.setMinimumHeight(340)
+        self.scroll.setMinimumHeight(160)   # 낮은 화면에서도 아래 단추가 보이게
         self.scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         self.list_holder = QWidget()
         self.list_lay = QVBoxLayout(self.list_holder)
@@ -319,7 +319,7 @@ class YoutubeDialog(BaseDialog):
             self.btn_search.setEnabled(False)
         elif not ffmpeg.available():
             self._set_state("통합 클라우드에서 업데이트하세요.", error=True)
-        self.resize(820, 720)
+        self.resize(820, 811)
         QTimer.singleShot(0, self.query.setFocus)
 
     # ---------------- 소리 출처 / 구글 로그인 ----------------
@@ -444,8 +444,7 @@ class YoutubeDialog(BaseDialog):
                 return
             self.btn_search.setEnabled(True)
             self._empty("결과를 가져오지 못했어요")
-            self._set_state(msg, error=True, error_summary=
-                            "인터넷 연결을 확인한 뒤 다시 찾아 보세요.")
+            self._set_state(msg, error=True)
         except RuntimeError:
             pass
 
@@ -523,14 +522,16 @@ class YoutubeDialog(BaseDialog):
         try:
             if seq != self._pv_seq or self._pv_card is not card:
                 return
-            self.ctx.player.play(str(path), 1.0, "미리 듣기")
+            try:
+                self.ctx.player.play(str(path), 1.0, "미리 듣기")
+            except Exception as e:
+                self._preview_failed(seq, card, error_message("스피커 연결을 확인한 뒤 다시 들어 보세요.", e))
+                return
             card.set_preview("playing")
             self._set_state(f"앞부분 {PREVIEW_SEC}초를 들려드리고 있어요")
             self._pv_timer.start()
         except RuntimeError:
             pass
-        except Exception as e:
-            self._preview_failed(seq, card, str(e))
 
     def _preview_failed(self, seq, card, msg):
         try:
@@ -539,8 +540,7 @@ class YoutubeDialog(BaseDialog):
             card.set_preview("idle")
             self._pv_card = None
             self._sync_preview_button()
-            self._set_state(msg, error=True, retry=lambda c=card: self.toggle_preview(c) if c in self.cards else None,
-                            error_summary="인터넷·스피커 연결을 확인한 뒤 다시 들어요.")
+            self._set_state(msg, error=True, retry=lambda c=card: self.toggle_preview(c) if c in self.cards else None)
         except RuntimeError:
             pass
 
@@ -608,8 +608,7 @@ class YoutubeDialog(BaseDialog):
         try:
             edit = self._dl_edit
             self._dl_reset()
-            self._set_state(msg, error=True, retry=lambda: self.download(edit=edit),
-                            error_summary="인터넷 연결을 확인하세요. 로그인 안내가 나오면 구글 로그인하세요.")
+            self._set_state(msg, error=True, retry=lambda: self.download(edit=edit))
         except RuntimeError:
             pass
 
@@ -626,6 +625,13 @@ class YoutubeDialog(BaseDialog):
             self._set_state("취소하고 있어요", busy=True)
 
     def _dl_done(self, path, title):
+        if self._dl is not None and self._dl.cancel_event.is_set():   # 변환하는 동안 취소했거나 창을 닫았음
+            try:
+                Path(path).unlink()
+            except OSError:
+                pass
+            self._dl_cancelled()
+            return
         try:
             self._dl_reset()
         except RuntimeError:

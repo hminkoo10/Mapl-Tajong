@@ -287,7 +287,7 @@ def export_backup(conn, dst, sounds_from=None):
         for s in data["sounds"]:
             f = sd / s["file_name"]
             if f.exists():
-                z.write(f, f"sounds/{s['file_name']}")
+                z.write(f, f"sounds/{s['file_name']}", compress_type=zipfile.ZIP_STORED)   # 압축하느라 종이 늦지 않게
     tmp.replace(dst)
     return manifest
 

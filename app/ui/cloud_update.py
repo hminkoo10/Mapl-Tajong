@@ -88,6 +88,7 @@ class RestartWatch(QObject):
         self.app_id = app_id
         self.version = None
         self._restarting = False
+        self._by_user = False   # '지금 다시 켜기'를 누른 것이면 창을 쓰는 중이어도 다시 켠다
         self._installed_dir = cloud.installed_version_file(app_id).parent
         self._watcher = QFileSystemWatcher(self)
         self._watcher.directoryChanged.connect(self.check)
@@ -122,7 +123,7 @@ class RestartWatch(QObject):
             app.activeModalWidget() is not None
             or any(w.isVisible() and (isinstance(w, QDialog) or w.isWindowModified())
                    for w in app.topLevelWidgets()))
-        if isinstance(app, QApplication) and app.activeWindow() is not None:
+        if not self._by_user and isinstance(app, QApplication) and app.activeWindow() is not None:
             idle = idle_seconds()
             if idle is not None and idle < ACTIVE_IDLE_MIN * 60:
                 return False     # 타종 창을 쓰는 중에는 갑자기 꺼지지 않게 미룬다
@@ -151,7 +152,11 @@ class RestartWatch(QObject):
     def restart_now(self):
         """알림의 '지금 다시 켜기'."""
         self._restart_timer.stop()
-        self._do_restart()
+        self._by_user = True
+        try:
+            self._do_restart()
+        finally:
+            self._by_user = False
 
     def _do_restart(self):
         if not cloud_is_ready(self.app_id):

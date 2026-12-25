@@ -284,7 +284,7 @@ class SchedulesPage(QWidget):
         name, mask, t, sound_id, v, enabled = dlg.get_value()
         new_id = repo.insert_schedule(self.conn, repo.active_set_id(self.conn), name, mask, t, sound_id, v, enabled)
         self._after_change([new_id], "sets")
-        self.ctx.toast(f"{name} 일정을 추가했어요", "success")
+        self._saved_toast(new_id, f"{name} 일정을 추가했어요")
 
     def on_edit_row(self, row):
         rid = self.table.row_id(row)
@@ -305,7 +305,18 @@ class SchedulesPage(QWidget):
         name, mask, t, sound_id, v, enabled = dlg.get_value()
         repo.update_schedule(self.conn, ids[0], name, mask, t, sound_id, v, enabled)
         self._after_change(ids)
-        self.ctx.toast("저장했어요", "success")
+        self._saved_toast(ids[0], "저장했어요")
+
+    def _saved_toast(self, schedule_id, text):
+        """같은 시각에 켜 둔 일정이 또 있으면 하나만 울리므로 저장할 때 알려 준다."""
+        s = repo.get_schedules(self.conn, [schedule_id])[0]
+        same = next((r for r in repo.list_schedules(self.conn, s["set_id"])
+                     if r["id"] != s["id"] and int(r["enabled"]) == 1 and r["time_hhmm"] == s["time_hhmm"]
+                     and int(r["weekday_mask"]) & int(s["weekday_mask"])), None)
+        if same is None or int(s["enabled"]) != 1:
+            self.ctx.toast(text, "success")
+            return
+        self.ctx.toast(f"{text}. 같은 시각에 ‘{same['name']}’ 종이 있어 하나만 울려요", "warning", 6000)
 
     def on_batch(self):
         ids = self.table.selected_ids()
