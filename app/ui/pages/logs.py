@@ -1,4 +1,6 @@
-from PyQt6.QtCore import QDate
+from pathlib import Path
+
+from PyQt6.QtCore import QDate, QStandardPaths
 from PyQt6.QtWidgets import QDateEdit, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QSpinBox, QVBoxLayout, QWidget
 
 from app.core import cloud_sync
@@ -185,7 +187,9 @@ class LogsPage(QWidget):
 
     def on_export(self):
         from datetime import datetime
-        path, _ = QFileDialog.getSaveFileName(self, "기록 내보내기", f"타종기록_{datetime.now():%Y%m%d}.csv", "CSV (*.csv)")
+        docs = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation))
+        path, _ = QFileDialog.getSaveFileName(self, "기록 내보내기", str(docs / f"타종기록_{datetime.now():%Y%m%d}.csv"),
+                                              "CSV (*.csv)")
         if not path:
             return
         try:
