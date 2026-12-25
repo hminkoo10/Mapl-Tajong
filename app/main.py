@@ -24,7 +24,7 @@ from app.core import cloud_sync
 from app.core import magoedu_cloud as cloud
 from app.core import paths
 from app.core.paths import APP_NAME, app_data_dir, asset_path, resource_path, ui_cache_dir
-from app.core.single_instance import acquire, listen, listen_quit, request_quit, show_running
+from app.core.single_instance import acquire, listen, listen_quit, mark_running, request_quit, show_running
 from app.core.startup import legacy_app_running, remove_legacy_autostart
 from app.core.watchdog import HangWatch, enable_crash_log
 from app.ui.main_window import MainWindow
@@ -130,6 +130,7 @@ def main():
         QMessageBox.information(None, "알림", "이미 프로그램이 켜져 있어요.\n"
                                 "작업 표시줄 오른쪽 트레이에서 마고 타종 아이콘을 눌러 창을 여세요.")
         return
+    mark_running(app_data_dir(), clean=False)
 
     load_fonts(asset_path("fonts"))
     app.setFont(app_font())
@@ -169,6 +170,7 @@ def main():
     if broken:
         QTimer.singleShot(0, lambda: _tell_broken_db(win, broken[0]))
     code = app.exec()
+    mark_running(app_data_dir(), clean=True)
     watch.stop()
     sys.exit(code)
 

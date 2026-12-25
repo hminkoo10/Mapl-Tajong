@@ -144,7 +144,7 @@ fun SettingsScreen(extra: @Composable () -> Unit = {}) {
         ConfirmDialog("백업을 불러올까요?",
             "${m.createdAt.take(16)}에 만든 백업이에요.\n" +
                 "일정 ${c["schedules"] ?: 0}개 · 세트 ${c["schedule_sets"] ?: 0}개 · 종소리 ${c["sounds"] ?: 0}개\n\n" +
-                "지금 시간표와 종소리는 백업 내용으로 바뀌어요. 연결된 모든 기기 시간표도 바뀌어요. 기록은 그대로예요.",
+                "지금 시간표와 종소리는 백업 내용으로 바뀌어요. ${if (Cloud.isLoggedIn()) "연결된 모든 기기 시간표도 바뀌어요. " else ""}기록은 그대로예요.",
             "불러오기", {
                 BellService.stop(ctx)
                 Preview.stop()

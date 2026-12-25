@@ -316,7 +316,7 @@ class SettingsPage(QWidget):
         if not confirm(self, "백업을 불러올까요?",
                        f"{m.get('created_at', '')[:16]}에 만든 백업이에요.\n"
                        f"일정 {c.get('schedules', 0)}개 · 세트 {c.get('schedule_sets', 0)}개 · 종소리 {c.get('sounds', 0)}개\n\n"
-                       "지금 시간표와 종소리는 백업 내용으로 바뀌어요. 기록은 그대로예요.", "불러오기", danger=False):
+                       "지금 시간표와 종소리는 백업 내용으로 바뀌어요. 연결된 모든 기기 시간표도 바뀌어요. 기록은 그대로예요.", "불러오기", danger=False):
             return
         try:
             backup.import_backup(self.conn, path, before_replace_files=self.ctx.player.stop)
