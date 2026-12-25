@@ -20,6 +20,7 @@ import androidx.core.content.ContextCompat
 import com.milky.mataf.MainActivity
 import com.milky.mataf.R
 import com.milky.mataf.data.Repo
+import com.milky.mataf.data.Schedule
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.time.Duration
@@ -33,6 +34,38 @@ internal fun manualRingReport(scheduleId: Long?, scheduleName: String, soundName
                               log: (Long?, String, String, String, String) -> Unit): (String?) -> Unit = { err ->
     val source = detail ?: "forced"
     log(scheduleId, scheduleName, soundName, if (err == null) "PLAYED" else "FAILED", if (err == null) source else "$source · $err")
+}
+
+/** 시간표 종 기록의 설명. 소리는 냈지만 기기 음량이 0이라 들리지 않았으면 그렇게 남긴다. note: 덧붙일 말 (기본 종으로 울림) */
+internal fun scheduledRingDetail(err: String?, silent: Boolean, note: String = ""): String =
+    err ?: listOf(if (silent) "기기 음량 0" else "", note).filter { it.isNotEmpty() }.joinToString(" · ")
+
+/** 기본 종으로 울렸을 때 기록에 덧붙이는 말 (데스크톱 NO_SOUND_FILE 과 같게) */
+internal const val NO_SOUND_FILE = "종소리 파일이 없어 기본 종으로 울림"
+
+/** 종소리를 열지 못했으면 기본 종을 연다. 기본 종도 열지 못하면 처음 것을 그대로 돌려준다 ('실패'로 남게) */
+internal fun <T> openOrDefault(own: T, opened: (T) -> Boolean, default: () -> T): T {
+    if (opened(own)) return own
+    return runCatching(default).getOrNull()?.takeIf(opened) ?: own
+}
+
+/**
+ * 시간표 종을 울린다. 오류가 나면 뒷정리(failed)를 하고 다음 종을 건다.
+ * 걸어 둔 알람은 늘 다음 종 하나뿐이라, 다시 걸지 않으면 그 뒤 종이 모두 조용해진다. (잘 울렸으면 handleScheduled 가 건다)
+ */
+internal fun ringOrNext(ring: () -> Unit, failed: () -> Unit, next: () -> Unit) {
+    try {
+        ring()
+    } catch (e: Exception) {
+        runCatching(failed)
+        runCatching(next)
+    }
+}
+
+/** 울림 표시를 남기지 못해도 (저장 공간이 꽉 찼을 때) 종은 울린다 */
+internal fun markAndRing(mark: () -> Unit, ring: () -> Unit) {
+    runCatching(mark)
+    ring()
 }
 
 /** 종을 울리는 동안 앞에서 도는 서비스 (화면이 꺼져 있어도 끝까지 울리게) */
@@ -175,7 +208,8 @@ class BellService : Service() {
         val id = intent?.getLongExtra(E_ID, -1) ?: -1
         try {
             when (kind) {
-                K_SCHEDULED -> handleScheduled(id, intent?.getLongExtra(E_AT, 0) ?: 0)
+                K_SCHEDULED -> ringOrNext({ handleScheduled(id, intent?.getLongExtra(E_AT, 0) ?: 0) }, { finish() },
+                    { Alarms.reschedule(this) })
                 K_FORCED, K_SOUND -> await(intent!!.getStringExtra(E_REQ) ?: "start-$startId", intent)
                 K_CANCEL -> {
                     intent?.getStringExtra(E_REQ)?.let { drop(it); waiting.remove(it) }
@@ -209,11 +243,10 @@ class BellService : Service() {
             late > LATE_LIMIT_SEC -> {
                 repo.log(id, s.name, s.soundName, "MISSED", "late=${late}s"); finish()
             }
-            else -> {
-                repo.addOverride(date, id, Scheduler.FIRED, "auto")
-                play(Sounds.file(this, s.soundFile).absolutePath, s.volume, s.name) { err ->
-                    repo.log(id, s.name, s.soundName, if (err == null) "PLAYED" else "FAILED", err ?: "")
-                }
+            else -> markAndRing({ repo.addOverride(date, id, Scheduler.FIRED, "auto") }) {
+                sound(openBell(s) { err, note ->
+                    repo.log(id, s.name, s.soundName, if (err == null) "PLAYED" else "FAILED", scheduledRingDetail(err, Sounds.silent(this), note))
+                })
             }
         }
         Alarms.reschedule(this)
@@ -261,8 +294,9 @@ class BellService : Service() {
         val detail = i.getStringExtra(E_DETAIL)
         if (i.getStringExtra(KIND) == K_FORCED) {
             val s = repo.schedule(id) ?: return null
-            return open(Sounds.file(this, s.soundFile).absolutePath, s.volume, s.name,
-                manualRingReport(id, s.name, s.soundName, detail, repo::log))
+            return openBell(s) { err, note ->
+                manualRingReport(id, s.name, s.soundName, if (err != null || note.isEmpty()) detail else "${detail ?: "forced"} · $note", repo::log)(err)
+            }
         }
         val s = repo.sound(id) ?: return null
         val volume = i.getDoubleExtra(E_VOL, -1.0)
@@ -270,13 +304,16 @@ class BellService : Service() {
             manualRingReport(null, "", s.name, detail, repo::log))
     }
 
-    /** onStarted(null) = 재생 시작, onStarted("오류") = 실패 */
-    private fun play(path: String, volume: Double, label: String, onStarted: (String?) -> Unit) = sound(open(path, volume, label, onStarted))
+    /** 시간표 종을 연다. 파일이 없거나 열지 못하면 기본 종으로 (데스크톱 scheduler._ring 과 같게). report(오류, 덧붙일 말) */
+    private fun openBell(s: Schedule, report: (String?, String) -> Unit): Ready =
+        openOrDefault(open(Sounds.file(this, s.soundFile).absolutePath, s.volume, s.name) { report(it, "") }, { it.player != null }) {
+            open(Sounds.DEFAULT_BELL, s.volume, s.name) { report(it, NO_SOUND_FILE) }
+        }
 
-    /** 소리 파일을 열어 둔다 (울릴 때 sound() 로 시작만 하게) */
+    /** 소리 파일을 열어 둔다 (울릴 때 sound() 로 시작만 하게). onStarted(null) = 재생 시작, onStarted("오류") = 실패 */
     private fun open(path: String, volume: Double, label: String, onStarted: (String?) -> Unit): Ready {
         val r = Ready(label, onStarted)
-        if (!java.io.File(path).exists()) {
+        if (path != Sounds.DEFAULT_BELL && !java.io.File(path).exists()) {
             r.error = "종소리 파일이 없어요"; return r
         }
         val p = BellPlayer(this)

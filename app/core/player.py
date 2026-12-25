@@ -231,7 +231,9 @@ class SoundPlayer:
 
     def release(self, path=None):
         """파일을 덮어쓰거나 지우기 전에 호출 (Windows 파일 잠금 해제)."""
-        self.stop()
+        # 다른 소리(지금 울리는 종)는 끊지 않는다
+        if path is None or self.current_path in (None, str(Path(str(path)))) or not self.is_playing():
+            self.stop()
         if path is None:
             return
         stem = Path(str(path)).stem[:40] + "_x"

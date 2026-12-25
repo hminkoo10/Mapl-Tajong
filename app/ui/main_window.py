@@ -1,4 +1,5 @@
 import re
+import sys
 from datetime import datetime
 
 from PyQt6.QtCore import QDateTime, Qt, QTimer, QUrl
@@ -47,6 +48,8 @@ class MainWindow(QMainWindow):
         self.ctx.session = session
         self._fullscreen = None
         self._really_quit = False
+        self._awake = False
+        self._told_no_file = set()   # 기본 종으로 울렸다고 알린 (날짜, 파일 이름)
 
         self.setWindowTitle(f"{APP_TITLE} {APP_VERSION}")
 
@@ -97,6 +100,7 @@ class MainWindow(QMainWindow):
         self.ctx.toasts = ToastManager(central)
         self._init_tray()
         self._init_window_icon()
+        self.ctx.scheduler_event.connect(self._on_bell_event)
 
         # 초가 바뀌는 순간에 맞춰 1초에 한 번 (종 시각에 더 정확하고, 불필요하게 깨어나지 않음)
         self.timer = QTimer(self)
@@ -106,7 +110,7 @@ class MainWindow(QMainWindow):
         self._tooltip = ""
         self._on_timer()
 
-        self.setMinimumSize(1060, 700)
+        self.setMinimumSize(1060, 620)
         self._revealed = False
 
     def showEvent(self, e):
@@ -177,10 +181,60 @@ class MainWindow(QMainWindow):
             pass
         event.ignore()
 
+    # ---------------- 종을 못 울렸을 때 ----------------
+    def _on_bell_event(self, kind, ev):
+        """종을 못 울렸거나 놓쳤으면 알린다. 시간표 없이 직접 울린 소리는 부른 쪽에서 알린다."""
+        if ev.schedule_id is None:
+            return
+        if kind == "failed":
+            self._alert(f"{ampm(ev.run_at)} {ev.name} 종을 울리지 못했어요. 스피커 연결과 종소리 파일을 확인하세요.")
+        elif kind == "default_sound":
+            key = (datetime.now().date(), ev.sound_file_name)
+            if key not in self._told_no_file:   # 같은 파일은 하루에 한 번만
+                self._told_no_file.add(key)
+                self._alert("종소리 파일이 없어서 기본 종으로 울렸어요. 종소리 화면을 확인하세요.")
+        elif kind == "missed":
+            missed = list(self.scheduler.missed)
+            if self.sync is not None and self.sync.remote_rows():
+                # 잠든 사이 다른 기기가 울린 기록은 깨어나고 조금 뒤에 들어온다
+                QTimer.singleShot(120_000, lambda: self._alert_missed(missed))
+            else:
+                self._alert_missed(missed)
+
+    def _alert_missed(self, missed):
+        now = datetime.now()
+        if self.sync is not None:   # 다른 기기가 울린 종은 빼고 (종마다 그 날짜의 기록으로)
+            days = {ev.run_at.strftime("%Y-%m-%d") for ev in missed}
+            played = {(r["schedule_id"], d) for d in days for r in self.sync.remote_logs_on(d) if r["result"] == "PLAYED"}
+            missed = [ev for ev in missed if (ev.schedule_id, ev.run_at.strftime("%Y-%m-%d")) not in played]
+        if not missed:
+            return
+        first = f"{ampm(missed[0].run_at)} {missed[0].name}"
+        text = "이 컴퓨터가 잠들었거나 잠깐 멈춰서 "
+        if missed[0].run_at.date() != now.date():
+            text += f"{missed[0].run_at.month}월 {missed[0].run_at.day}일 {first}부터 종을 놓쳤어요."
+        elif len(missed) == 1:
+            text += f"{first} 종을 놓쳤어요."
+        else:
+            text += f"종 {len(missed)}개를 놓쳤어요. ({first}부터)"
+        self._alert(text)
+
+    def _alert(self, text):
+        """창을 보고 있으면 화면에, 숨어 있거나 다른 창에 가려졌으면 트레이에 알린다."""
+        if self.isActiveWindow():
+            self.ctx.toast(text, "warning", 6000)
+            return
+        try:
+            self.tray.showMessage(APP_TITLE, text, QSystemTrayIcon.MessageIcon.Warning, 10000)
+        except Exception:
+            pass
+
     # ---------------- 주기 작업 ----------------
     def _on_timer(self):
-        self.on_tick()
-        self.timer.start(1000 - QDateTime.currentDateTime().time().msec() + 10)
+        try:
+            self.on_tick()
+        finally:   # 한 번 오류가 나도 다음 종은 울리게 타이머는 꼭 다시 건다
+            self.timer.start(1000 - QDateTime.currentDateTime().time().msec() + 10)
 
     def on_tick(self):
         self.scheduler.tick()
@@ -191,6 +245,19 @@ class MainWindow(QMainWindow):
         if tip != self._tooltip:
             self._tooltip = tip
             self.tray.setToolTip(tip)
+        self._keep_awake(self.scheduler.ring_enabled and ev is not None)
+
+    def _keep_awake(self, on):
+        """울릴 종이 있는 동안 컴퓨터가 저절로 잠들지 않게 한다 (화면은 평소처럼 꺼진다). 화면 스레드에서만 부를 것."""
+        if sys.platform != "win32" or on == self._awake:
+            return
+        self._awake = on
+        try:
+            import ctypes
+            # ES_CONTINUOUS (| ES_SYSTEM_REQUIRED)
+            ctypes.windll.kernel32.SetThreadExecutionState(0x80000001 if on else 0x80000000)
+        except Exception:
+            pass
 
     def open_fullscreen(self):
         screens = self.app.screens()
@@ -238,6 +305,7 @@ class MainWindow(QMainWindow):
         try:
             self.scheduler.stop()
             self.player.stop()
+            self._keep_awake(False)
         except Exception:
             pass
         try:

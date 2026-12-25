@@ -25,6 +25,7 @@ class AppContext(QObject):
 
     def changed(self, what="all"):
         """이 기기에서 데이터를 바꾼 뒤: 화면을 맞추고 함께 쓰는 데이터를 내보낸다."""
+        self.scheduler.tick()   # 막 울릴 종이 있으면 먼저 (다시 계산하면 지난 종으로 보고 건너뛴다)
         self.scheduler.invalidate()
         self.scheduler.recompute_next()
         self.data_changed.emit(what)
@@ -33,6 +34,7 @@ class AppContext(QObject):
 
     def remote_changed(self, what="all"):
         """다른 기기에서 바뀐 것을 적용한 뒤: 화면만 맞춘다 (다시 내보내지 않음)."""
+        self.scheduler.tick()
         self.scheduler.invalidate()
         self.scheduler.recompute_next()
         self.data_changed.emit(what)

@@ -386,7 +386,7 @@ object Cloud {
                 st.lastConfig = localHash
                 st.lastConfigFiles = CloudModel.soundFiles(localCfg)
             }
-            Pull.APPLY -> applyConfig(api, st, remoteCfg!!, rc!!)
+            Pull.APPLY -> applyConfig(api, st, remoteCfg!!, rc!!, localHash)
             Pull.CONFLICT -> if (applyConfig(api, st, remoteCfg!!, rc!!)) Toasts.show(CONFLICT_MSG, "info")
             Pull.ASK -> {
                 pendingRemote = remoteCfg!! to rc!!
@@ -460,12 +460,15 @@ object Cloud {
             st.base[p] = Base(r.rev, sha)
             st.cache[fn] = CloudModel.FileSig(f.length(), f.lastModified(), sha)
         } catch (e: CloudError) {
-            if (e.status == 401 || e.offline) throw e   // 그 밖(서버에 파일 없음 등)은 건너뛴다. 울릴 때 파일이 없으면 '실패'로 남는다
+            if (e.status == 401 || e.offline) throw e   // 그 밖(서버에 파일 없음 등)은 건너뛴다. 울릴 때 파일이 없으면 기본 종으로 울린다
         }
     }
 
-    /** 받은 config.json 을 적용한다. 이 기기에 넣지 못했으면 false */
-    private fun applyConfig(api: CloudApi, st: SyncState, cfg: Map<String, Any?>, rc: Entry): Boolean {
+    /**
+     * 받은 config.json 을 적용한다. 이 기기에 넣지 못했으면 false.
+     * expected: 판단할 때의 이 기기 내용. 종소리를 받는 사이 이 기기에서 고쳤으면 그것이 없어지므로 알린다 (충돌은 부른 쪽이 알리므로 null)
+     */
+    private fun applyConfig(api: CloudApi, st: SyncState, cfg: Map<String, Any?>, rc: Entry, expected: String? = null): Boolean {
         for (fn in CloudModel.soundFiles(cfg)) {
             val p = CloudModel.soundPath(fn)
             val r = st.remote[p] ?: continue
@@ -473,6 +476,7 @@ object Cloud {
             val sha = localSha(st, fn)
             if (sha != r.sha) downloadSound(api, st, fn, r) else st.base[p] = Base(r.rev, sha)
         }
+        val edited = CloudModel.editedSince(expected, buildConfig(Repo(app)))
         val stale = try {
             writeConfig(cfg)
         } catch (e: Exception) {
@@ -486,6 +490,7 @@ object Cloud {
         if (stale) schedule(Work.STATE, 1000)
         Alarms.reschedule(app)
         AppEvents.changed()
+        if (edited) Toasts.show(CONFLICT_MSG, "info")
         return true
     }
 
@@ -606,7 +611,9 @@ object Cloud {
             val sid = r.scheduleId
             if (sid != null) {
                 val s = repo.schedule(sid) ?: continue
-                Scheduler.nextDateOf(repo, s)?.let { repo.addOverride(it, s.id, Scheduler.FIRED, "forced") }
+                val plan = Scheduler.planRing(repo, s, r.instant)
+                if (!plan.ring) continue   // 누른 뒤 제시각이 지나 이미 울렸다
+                plan.mark?.let { repo.addOverride(it, s.id, Scheduler.FIRED, "forced") }
                 BellService.ringAt(app, at, r.id, s.id, null, detail)
                 Alarms.reschedule(app)
             } else {
@@ -1019,7 +1026,7 @@ object Cloud {
                         pullSoundDeletes(st)
                         pendingRemote = null
                         _choice.value = null
-                        Toasts.show("클라우드 시간표로 맞췄어요. 이 기기 시간표는 백업해 두었어요", "success")
+                        Toasts.show("클라우드 시간표로 맞췄어요. 이 기기 시간표는 설정에서 다시 불러올 수 있어요", "success")
                     } else {
                         Toasts.show(problem ?: "클라우드 시간표를 넣지 못했어요", "error")
                     }

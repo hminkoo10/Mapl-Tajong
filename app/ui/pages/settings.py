@@ -1,12 +1,14 @@
+import re
 from datetime import datetime
+from pathlib import Path
 from urllib.parse import urlparse
 
-from PyQt6.QtCore import Qt, QUrl
+from PyQt6.QtCore import QStandardPaths, Qt, QUrl
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import QFileDialog, QFrame, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
-from app.core import backup, ffmpeg, weather, youtube, ytpot
-from app.core.magoedu_cloud import help_url
+from app.core import backup, ffmpeg, sound_files, weather, youtube, ytpot
+from app.core.magoedu_cloud import help_url, installed_version_file
 from app.core.paths import app_data_dir
 from app.core.version import APP_VERSION, DEVELOPER
 from app.data import repo
@@ -15,6 +17,34 @@ from app.ui.messages import error_message
 from app.ui.select import Select
 from app.ui.theme import C
 from app.ui.widgets import Button, Card, PageHeader, ToggleSwitch, hline
+from app.ui.workers import run_async
+
+SAVED_NAME = re.compile(r"마고타종_백업_\d{8}_\d{4}\.zip|(시간표|타종기록)_\d{8}\.csv")
+
+
+def _doc_path(name=""):
+    """저장·불러오기 창이 처음 여는 곳. 위치를 안 주면 새 버전이 깔릴 때 지워지는 설치 폴더가 열린다."""
+    return Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)) / name
+
+
+def rescue_saved_files(root, docs):
+    """예전 버전에서 설치 폴더(root/<버전>)에 저장한 백업·엑셀 파일을 문서 폴더로 옮기고 개수를 돌려준다.
+    옛 버전 폴더는 곧 지워진다. 프로그램이 지은 이름만 옮기고, 같은 이름이 있으면 덮지 않고 번호를 붙인다."""
+    n = 0
+    for f in sorted(Path(root).glob("*/*")):
+        if not SAVED_NAME.fullmatch(f.name) or not f.is_file():
+            continue
+        dst, i = docs / f.name, 2
+        while dst.exists():
+            dst, i = docs / f"{f.stem} ({i}){f.suffix}", i + 1
+        try:
+            docs.mkdir(parents=True, exist_ok=True)
+            sound_files.copy_atomic(f, dst)
+            f.unlink()
+        except OSError:
+            continue
+        n += 1
+    return n
 
 
 def _title(text):
@@ -196,6 +226,13 @@ class SettingsPage(QWidget):
         self.btn_folder.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(app_data_dir()))))
         self.btn_history.clicked.connect(self._show_history)
         self.btn_help.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(help_url(self.ctx.session))))
+        if ctx.session is not None and not getattr(ctx.session, "dev", True):
+            run_async(rescue_saved_files, installed_version_file("tajong").parent, _doc_path(),
+                      on_done=self._on_rescued)
+
+    def _on_rescued(self, n):
+        if n:
+            self.ctx.toast(f"설치 폴더에 있던 백업·엑셀 파일 {n}개를 문서 폴더로 옮겼어요", "info", 6000)
 
     def _on_weather_toggle(self, on):
         repo.set_setting(self.conn, "weather_on", "1" if on else "0")
@@ -251,7 +288,8 @@ class SettingsPage(QWidget):
                        "success" if on else "info")
 
     def on_backup(self):
-        path, _ = QFileDialog.getSaveFileName(self, "백업 파일 저장", backup.default_backup_name(), "백업 파일 (*.zip)")
+        path, _ = QFileDialog.getSaveFileName(self, "백업 파일 저장", str(_doc_path(backup.default_backup_name())),
+                                              "백업 파일 (*.zip)")
         if not path:
             return
         try:
@@ -264,7 +302,8 @@ class SettingsPage(QWidget):
         self.ctx.toast(f"백업했어요 · 일정 {c.get('schedules', 0)}개, 종소리 {c.get('sounds', 0)}개", "success", 3200)
 
     def on_restore(self):
-        path, _ = QFileDialog.getOpenFileName(self, "백업 파일 선택", "", "백업 파일 (*.zip);;모든 파일 (*)")
+        path, _ = QFileDialog.getOpenFileName(self, "백업 파일 선택", str(_doc_path()),
+                                              "백업 파일 (*.zip);;모든 파일 (*)")
         if not path:
             return
         try:
@@ -277,7 +316,7 @@ class SettingsPage(QWidget):
         if not confirm(self, "백업을 불러올까요?",
                        f"{m.get('created_at', '')[:16]}에 만든 백업이에요.\n"
                        f"일정 {c.get('schedules', 0)}개 · 세트 {c.get('schedule_sets', 0)}개 · 종소리 {c.get('sounds', 0)}개\n\n"
-                       "지금 시간표와 종소리는 백업 내용으로 바뀌어요. 기록은 그대로예요.", "불러오기", danger=False):
+                       "지금 시간표와 종소리는 백업 내용으로 바뀌어요. 연결된 모든 기기 시간표도 바뀌어요. 기록은 그대로예요.", "불러오기", danger=False):
             return
         try:
             backup.import_backup(self.conn, path, before_replace_files=self.ctx.player.stop)
@@ -289,7 +328,8 @@ class SettingsPage(QWidget):
         self.ctx.toast("백업을 불러왔어요", "success")
 
     def on_sched_csv(self):
-        path, _ = QFileDialog.getSaveFileName(self, "시간표 내보내기", f"시간표_{datetime.now():%Y%m%d}.csv", "CSV (*.csv)")
+        path, _ = QFileDialog.getSaveFileName(self, "시간표 내보내기",
+                                              str(_doc_path(f"시간표_{datetime.now():%Y%m%d}.csv")), "CSV (*.csv)")
         if not path:
             return
         try:

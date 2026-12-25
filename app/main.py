@@ -24,7 +24,7 @@ from app.core import cloud_sync
 from app.core import magoedu_cloud as cloud
 from app.core import paths
 from app.core.paths import APP_NAME, app_data_dir, asset_path, resource_path, ui_cache_dir
-from app.core.single_instance import acquire, listen, listen_quit, request_quit, show_running
+from app.core.single_instance import acquire, listen, listen_quit, mark_running, request_quit, show_running
 from app.core.startup import legacy_app_running, remove_legacy_autostart
 from app.core.watchdog import HangWatch, enable_crash_log
 from app.ui.main_window import MainWindow
@@ -99,6 +99,12 @@ def _ask_first_sync():
     return choose_first_sync()
 
 
+def _tell_broken_db(win, in_cloud):
+    from app.ui.dialogs import notify
+    text = "클라우드에 있는 시간표로 되살렸어요." if in_cloud else "시간표를 새로 만들었어요. 시간표를 확인하세요."
+    notify(win, "시간표 파일이 깨져 있었어요", f"{text}\n설정에서 ‘이 기기에서 종 울리기’를 확인하세요.")
+
+
 def main():
     if "--quit" in sys.argv:   # 허가증·잠금·창 없이 요청만 전달. 켜진 게 없어도 조용히 끝낸다
         request_quit(APP_NAME)
@@ -124,6 +130,7 @@ def main():
         QMessageBox.information(None, "알림", "이미 프로그램이 켜져 있어요.\n"
                                 "작업 표시줄 오른쪽 트레이에서 마고 타종 아이콘을 눌러 창을 여세요.")
         return
+    mark_running(app_data_dir(), clean=False)
 
     load_fonts(asset_path("fonts"))
     app.setFont(app_font())
@@ -145,10 +152,12 @@ def main():
                "따로 설치한 마고 타종이 켜져 있어요. 그대로 두면 종이 두 번 울려요.\n"
                "작업 표시줄 오른쪽 트레이에서 그 아이콘을 오른쪽 클릭하고 ‘종료’를 누르세요.")
 
-    conn, prefer_local = cloud_sync.open_database(read_schema(), ask_choice=_ask_first_sync)
+    broken = []
+    conn, prefer_local = cloud_sync.open_database(read_schema(), ask_choice=_ask_first_sync, on_broken=broken.append)
 
     win = MainWindow(conn, app, session, prefer_local)
-    win.resize(1240, 800)
+    screen = app.primaryScreen()   # 모니터를 떼어 둔 컴퓨터면 없을 수 있다
+    win.resize(1240, min(800, screen.availableGeometry().height() - 40) if screen else 800)
     win.show()
     server = listen(APP_NAME, lambda: win._tray_show())  # noqa: F841 (끝날 때까지 들고 있음)
     quit_server = listen_quit(APP_NAME, lambda: win._shutdown(0))  # noqa: F841 (저장·flush 후 정상 종료)
@@ -159,7 +168,10 @@ def main():
     beat.timeout.connect(watch.pulse)
     beat.start()
     watch.start()
+    if broken:
+        QTimer.singleShot(0, lambda: _tell_broken_db(win, broken[0]))
     code = app.exec()
+    mark_running(app_data_dir(), clean=True)
     watch.stop()
     sys.exit(code)
 

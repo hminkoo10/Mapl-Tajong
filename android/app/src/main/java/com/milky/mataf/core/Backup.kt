@@ -50,6 +50,10 @@ object Backup {
 
     fun defaultBackupName(): String = "마고타종_백업_${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmm"))}.zip"
 
+    /** 클라우드 시간표로 바꾸기 전에 저장해 둔 이 기기 백업(Cloud.chooseCloud) 가운데 마지막 것 (없으면 null) */
+    fun beforeCloud(dir: File): File? =
+        dir.listFiles { f -> f.isFile && f.name.endsWith(".zip") }?.maxByOrNull { it.lastModified() }
+
     /** 시간표·세트·종소리를 zip 으로 쓴다. 돌려준 counts 로 토스트를 띄운다. */
     fun export(ctx: Context, out: OutputStream): Manifest {
         val db = Repo(ctx).raw()

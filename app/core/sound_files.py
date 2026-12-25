@@ -205,14 +205,15 @@ def restore_original(conn, player, sound_row):
     cur = sounds_dir() / str(sound_row["file_name"])
     player.release(str(cur))
     target = sounds_dir() / orig_name
-    if cur.exists() and cur.name != orig_name:
+    if cur.name != orig_name and target.exists():   # 그 사이 다른 종소리가 이 이름을 쓰고 있음
+        target = unique_path(target.stem, target.suffix)
+    copy_atomic(bak, target)
+    if target.name != cur.name:
+        repo.update_sound_file(conn, sid, target.name)
         try:
-            cur.unlink()
+            cur.unlink(missing_ok=True)
         except OSError:
             pass
-    copy_atomic(bak, target)
-    if orig_name != str(sound_row["file_name"]):
-        repo.update_sound_file(conn, sid, orig_name)
     bak.unlink()
     clear_duration_cache()
     return True

@@ -131,6 +131,18 @@ def _base_opts(logger):
     }
 
 
+def _extract(m, opts, url, download):
+    """학원 방화벽이 HTTPS 를 검사하면 그 인증서는 Windows 에만 있다. 인증서 오류일 때만 Windows 인증서로 한 번 더 해 본다."""
+    try:
+        with m.YoutubeDL(opts) as ydl:
+            return ydl.extract_info(url, download=download)
+    except Exception as e:
+        if "CERTIFICATE_VERIFY_FAILED" not in str(e):
+            raise
+    with m.YoutubeDL({**opts, "compat_opts": {"no-certifi"}}) as ydl:
+        return ydl.extract_info(url, download=download)
+
+
 # ---------------- 막혔을 때 다시 시도 ----------------
 BLOCKED_MSG = "YouTube가 이 컴퓨터의 자동 다운로드를 막았어요."
 BLOCKED_HINT = "구글 로그인을 하면 받을 수 있어요."
@@ -300,8 +312,7 @@ def search(query, limit=15, source="youtube"):
     opts.update({"skip_download": True, "extract_flat": "in_playlist"})
     prefix = "scsearch" if source == "soundcloud" else "ytsearch"
     try:
-        with m.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(f"{prefix}{int(limit)}:{query}", download=False)
+        info = _extract(m, opts, f"{prefix}{int(limit)}:{query}", False)
     except Exception as e:
         _log(f"검색 실패({SOURCE_LABEL.get(source, source)})", e)
         raise YoutubeError(_source_error(e, logger, source))
@@ -327,8 +338,7 @@ def probe(url):
     opts = _base_opts(logger)
     opts.update({"skip_download": True, "extract_flat": True})
     try:
-        with m.YoutubeDL(opts) as ydl:
-            e = ydl.extract_info(url, download=False)
+        e = _extract(m, opts, url, False)
     except Exception as ex:
         _log("주소 확인 실패", ex)
         raise YoutubeError(_source_error(ex, logger, source))
@@ -378,8 +388,7 @@ def preview_clip(url, seconds=30, cancel_event: threading.Event = None, status_c
     base.update({"format": "bestaudio/best", "skip_download": True})
 
     def work(opts):
-        with m.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=False)
+        info = _extract(m, opts, url, False)
         stream = info.get("url") or next((f.get("url") for f in info.get("requested_formats") or [] if f.get("url")), None)
         if not stream:
             raise YoutubeError("requested format is not available")
@@ -465,8 +474,7 @@ def _clip_via_ytdlp(m, url, seconds, tmp, source, cancel_event=None, status_cb=N
     })
 
     def work(opts):
-        with m.YoutubeDL(opts) as ydl:
-            return ydl.extract_info(url, download=True)
+        return _extract(m, opts, url, True)
 
     try:
         try:
@@ -536,8 +544,7 @@ def download_audio(url, out_dir, progress_cb=None, cancel_event: threading.Event
     })
 
     def work(opts):
-        with m.YoutubeDL(opts) as ydl:
-            return ydl.extract_info(url, download=True)
+        return _extract(m, opts, url, True)
 
     status = (lambda text: progress_cb(0.0, text)) if progress_cb else None
     info = _run(m, base, logger, work, source, cancel_event, status)

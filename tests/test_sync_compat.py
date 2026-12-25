@@ -217,6 +217,7 @@ class TriggerTests(unittest.TestCase):
         page = DashboardPage(self.ctx)
         self.addCleanup(page.deleteLater)
         self.addCleanup(page.close)
+        self.addCleanup(QTest.qWait, 100)   # 목록을 옮기는 50ms 타이머가 끝난 뒤에 지운다
         page.show()
         self.events.clear()
         for name in ("paused", "day", "resumed"):
@@ -272,8 +273,8 @@ class TriggerTests(unittest.TestCase):
                                  ("2026-11-05", 7, "FIRED_ONCE")):
             repo.add_override(self.conn, day, sid, action, "admin")
         event = self.sch.mark_schedule_fired(7)
-        self.assertEqual("2026-11-06", event.run_at.strftime("%Y-%m-%d"))
-        self.assertTrue(repo.has_override(self.conn, "2026-11-06", 7, "FIRED_ONCE"))
+        self.assertEqual("2026-11-05", event.run_at.strftime("%Y-%m-%d"))   # 이미 미리 울린 종이면 울리기만 한다
+        self.assertFalse(repo.has_override(self.conn, "2026-11-06", 7, "FIRED_ONCE"))
         for day in range(7, 11):
             repo.add_override(self.conn, f"2026-11-{day:02d}", 0, "PAUSE_DAY", "admin")
         before = self.conn.execute("SELECT COUNT(*) FROM overrides").fetchone()[0]

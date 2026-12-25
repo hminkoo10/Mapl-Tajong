@@ -76,6 +76,22 @@ object DataChanges {
 val DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
 val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
 
+/** 울린 종 수: 여러 기기가 같은 종을 같은 분에 울렸으면 한 번으로 센다 (데스크톱 played_count 와 같은 규칙) */
+internal fun countRings(played: List<LogEntry>): Int = played.distinctBy { Triple(it.scheduleId, it.scheduleName, it.at.take(16)) }.size
+
+/**
+ * 일정마다 보여 줄 결과 (시각, 일정 id, 결과와 기기 이름) → 일정 id 마다 하나. 이 기기 기록이 있으면 그것, 없으면 다른 기기 것.
+ * 여럿이면 마지막 것, 같은 시각이면 '울림'. '놓침'은 '울림'을 덮지 않는다 (데스크톱 today_results 와 같은 규칙)
+ */
+internal fun mergeResults(mine: List<Triple<String, Long, Pair<String, String>>>,
+                          others: List<Triple<String, Long, Pair<String, String>>>): Map<Long, Pair<String, String>> {
+    val own = mine.filter { it.third.first != "MISSED" }.map { it.second }.toSet()
+    return buildMap {
+        (mine + others.filter { it.second !in own }).sortedWith(compareBy({ it.first }, { it.third.first == "PLAYED" }))
+            .forEach { if (it.third.first != "MISSED" || this[it.second]?.first != "PLAYED") put(it.second, it.third) }
+    }
+}
+
 /** 데이터 읽고 쓰기. 모든 함수는 짧게 끝나므로 화면 스레드에서 불러도 된다. */
 class Repo(ctx: Context) {
     private val app: Context = ctx.applicationContext
@@ -370,7 +386,7 @@ class Repo(ctx: Context) {
 
     private fun otherLogs(): List<LogEntry> = com.milky.mataf.core.CloudLogs.others(app)
 
-    /** 오늘 일정별 마지막 결과 (PLAYED/SKIPPED/FAILED/MISSED)와 그 기록을 남긴 다른 기기 이름 (이 기기면 "") */
+    /** 오늘 일정별 결과 (PLAYED/SKIPPED/FAILED/MISSED)와 그 기록을 남긴 다른 기기 이름 (이 기기면 "") */
     fun todayResults(date: LocalDate): Map<Long, Pair<String, String>> {
         val day = date.format(DATE)
         val rows = db.rawQuery(
@@ -379,16 +395,10 @@ class Repo(ctx: Context) {
         ).use { c -> buildList { while (c.moveToNext()) add(Triple(c.getString(2), c.getLong(0), c.getString(1) to "")) } }
         val others = otherLogs().filter { it.scheduleId != null && it.at.startsWith(day) }
             .map { Triple(it.at, it.scheduleId!!, it.result to it.device) }
-        return buildMap { (rows + others).sortedBy { it.first }.forEach { put(it.second, it.third) } }
+        return mergeResults(rows, others)
     }
 
-    fun countPlayed(date: LocalDate): Int {
-        val day = date.format(DATE)
-        val mine = db.rawQuery(
-            "SELECT COUNT(*) FROM logs WHERE occurred_at LIKE ? AND result='PLAYED'", arrayOf("$day%")
-        ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
-        return mine + otherLogs().count { it.result == "PLAYED" && it.at.startsWith(day) }
-    }
+    fun countPlayed(date: LocalDate): Int = countRings(logs(date, date, "PLAYED"))
 
     /** 클라우드에 올리는 이 기기 기록: from 날짜부터, 오래된 것부터, 많아야 limit 줄 */
     fun logRowsSince(from: LocalDate, limit: Int): List<Map<String, Any?>> = db.rawQuery(

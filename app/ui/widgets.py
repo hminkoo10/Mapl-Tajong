@@ -302,6 +302,9 @@ class ActionTile(_PressMixin, QAbstractButton):
             self.caption = caption
         self.update()
 
+    def mouseDoubleClickEvent(self, e):
+        e.accept()   # 두 번 클릭의 두 번째 누름은 세지 않는다 (종 두 개가 처리되지 않게)
+
     def sizeHint(self):
         return QSize(220, 72)
 

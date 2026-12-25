@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -12,6 +13,17 @@ from unittest import mock
 from PyQt6.QtCore import QCoreApplication, QEventLoop, QThread, QTimer
 
 from app.core import single_instance
+
+
+class RunMarkTests(unittest.TestCase):
+    def test_tells_a_sudden_end_from_quitting(self):
+        with tempfile.TemporaryDirectory() as root:
+            for clean in (False, True):
+                single_instance.mark_running(root, clean)
+                self.assertEqual(json.loads((Path(root) / "run.json").read_text(encoding="utf-8")),
+                                 {"pid": os.getpid(), "clean": clean})
+            self.assertEqual(os.listdir(root), ["run.json"])
+            single_instance.mark_running(Path(root) / "없는 폴더", False)   # 못 적어도 멈추지 않는다
 
 
 @unittest.skipUnless(sys.platform == "win32", "Windows 이름 있는 파이프")

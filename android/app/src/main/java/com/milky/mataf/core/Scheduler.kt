@@ -4,8 +4,10 @@ import android.content.Context
 import com.milky.mataf.data.DATE
 import com.milky.mataf.data.Repo
 import com.milky.mataf.data.TimeUtil
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
 
 data class NextEvent(
     val scheduleId: Long,
@@ -43,7 +45,7 @@ object Scheduler {
     }
 
     fun next(repo: Repo, now: LocalDateTime = LocalDateTime.now()): NextEvent? {
-        repo.purgeOldOverrides(now.toLocalDate())
+        runCatching { repo.purgeOldOverrides(now.toLocalDate()) }   // 저장 공간이 꽉 차 지우지 못해도 다음 종은 찾는다
         val schedules = repo.schedules(repo.activeSetId()).filter { it.enabled }
         if (schedules.isEmpty()) return null
         val ov = repo.overridesBetween(now.toLocalDate(), now.toLocalDate().plusDays(8))
@@ -124,11 +126,10 @@ object Scheduler {
         return ev to req
     }
 
-    /** 그 일정이 다음에 울릴 날짜 (쉬는 날·건너뛰기·이미 울림은 넘긴다) */
-    fun nextDateOf(repo: Repo, s: com.milky.mataf.data.Schedule, now: LocalDateTime = LocalDateTime.now()): LocalDate? =
-        CloudModel.nextOccurrence(s.mask, s.hhmm, now) { day ->
-            repo.isPauseDay(day) || repo.hasOverride(day, s.id, SKIP) || repo.hasOverride(day, s.id, FIRED)
-        }
+    /** 다른 기기가 at 에 누른 '지금 울리기'를 받았을 때: 이 일정을 울릴지, 어느 날을 미리 울림으로 표시할지 (쉬는 날·건너뛰기는 넘긴다) */
+    fun planRing(repo: Repo, s: com.milky.mataf.data.Schedule, at: Instant?): CloudModel.RingPlan =
+        CloudModel.planRing(s.mask, s.hhmm, at?.atZone(ZoneId.systemDefault())?.toLocalDateTime(), LocalDateTime.now(),
+            fired = { repo.hasOverride(it, s.id, FIRED) }, blocked = { repo.isPauseDay(it) || repo.hasOverride(it, s.id, SKIP) })
 
     /** 건너뛰기·미리 울림 되돌리기 */
     fun undo(ctx: Context, scheduleId: Long, date: LocalDate, action: String): Boolean {

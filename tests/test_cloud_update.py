@@ -1,5 +1,7 @@
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -11,7 +13,7 @@ from unittest import mock
 from PyQt6.QtCore import QCoreApplication, QTimer
 
 from app.core import magoedu_cloud as cloud
-from app.ui.cloud_update import CHECK_EVERY_MS, RestartWatch, is_safe_to_restart
+from app.ui.cloud_update import CHECK_EVERY_MS, RestartWatch, cloud_is_ready, is_safe_to_restart
 
 
 _app = None
@@ -144,6 +146,22 @@ class RestartWatchTests(unittest.TestCase):
         self.ctx.window = SimpleNamespace(_fullscreen=SimpleNamespace(isVisible=lambda: True))
         self.assertFalse(self.watch.is_safe_now(self.now))
 
+    def test_keeps_running_while_cloud_cannot_start_it_again(self):
+        self.install()
+        with mock.patch("app.ui.cloud_update.cloud_is_ready", return_value=False):
+            self.watch.check()
+            self.assertFalse(self.watch._restart_timer.isActive())
+            self.ctx.toast.assert_not_called()
+        self.watch.check()                      # 통합 클라우드가 다시 켜짐
+        self.assertTrue(self.watch._restart_timer.isActive())
+        with mock.patch("app.ui.cloud_update.cloud_is_ready", return_value=False):
+            self.finish_countdown()             # 5초 사이에 꺼짐
+        self.restart.assert_not_called()
+        self.assertFalse(self.watch._restarting)
+        self.watch.check()
+        self.finish_countdown()
+        self.restart.assert_called_once_with()
+
     def test_changed_installation_cancels_countdown(self):
         self.install()
         self.watch.check()
@@ -213,6 +231,28 @@ class RestartWatchTests(unittest.TestCase):
         self.watch._installed_dir.mkdir()
         self.watch.check()
         self.assertIn(str(self.watch._installed_dir), self.watch._watcher.directories())
+
+
+class CloudReadyTests(unittest.TestCase):
+    def test_ready_file_next_to_apps_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            installed = Path(tmp) / "apps" / "tajong" / "installed.json"
+            with mock.patch.object(cloud, "installed_version_file", return_value=installed), \
+                 mock.patch("app.ui.cloud_update._process_alive", side_effect=lambda pid: pid == 4321):
+                self.assertTrue(cloud_is_ready("tajong"))      # 파일이 없으면 예전 통합 클라우드 → 지금처럼
+                for text, ready in [('{"pid": 4321}', True), ('{"pid": 99}', False), ('{"pid": 0}', False),
+                                    ('{"pid": null}', False), ('{"pi', False), ("", False), ("[]", False)]:
+                    with self.subTest(text=text):
+                        (Path(tmp) / "ready.json").write_text(text, encoding="utf-8")
+                        self.assertEqual(cloud_is_ready("tajong"), ready)
+
+    @unittest.skipUnless(os.name == "nt", "Windows 프로세스 확인")
+    def test_process_alive(self):
+        from app.ui.cloud_update import _process_alive
+        self.assertTrue(_process_alive(os.getpid()))
+        done = subprocess.Popen([sys.executable, "-c", ""])
+        done.wait()
+        self.assertFalse(_process_alive(done.pid))
 
 
 class InstalledVersionTests(unittest.TestCase):

@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 import sys
 from pathlib import Path
@@ -18,6 +19,21 @@ def acquire(app_name, lock_dir):
 
     _lock = lock
     return True
+
+
+def mark_running(lock_dir, clean):
+    """켜져 있는지, 스스로 끝냈는지 적어 둔다.
+
+    통합 클라우드가 업데이트로 다시 켜진 뒤에는 이 프로그램의 종료 코드를 알 수 없다.
+    clean 이 거짓인 채로 사라지면 갑자기 꺼진 것으로 보고 다시 켜 준다.
+    """
+    file = Path(lock_dir) / "run.json"
+    temp = file.with_suffix(".tmp")
+    try:
+        temp.write_text(json.dumps({"pid": os.getpid(), "clean": clean}), encoding="utf-8")
+        os.replace(temp, file)
+    except OSError:
+        pass   # 못 적어도 종은 울린다. 통합 클라우드는 알리기만 한다
 
 
 def _server_name(app_name):

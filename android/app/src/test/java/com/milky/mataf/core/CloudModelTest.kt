@@ -296,6 +296,49 @@ class CloudModelTest {
         assertNull(CloudModel.nextOccurrence(0, "09:00", mon))
     }
 
+    /** '지금 울리기'를 받은 기기: 월~금 10:00 종, fired 는 이미 울린 날 */
+    private fun plan(at: String?, now: String, vararg fired: String) = CloudModel.planRing(31, "10:00", at?.let { LocalDateTime.parse(it) },
+        LocalDateTime.parse(now), fired = { it.toString() in fired })
+
+    @Test
+    fun ringRequestReceivedAfterTheBellNeitherRingsAgainNorSilencesNextDay() {
+        // 9:59 에 눌렀는데 10:00 종이 울린 뒤에 받음 → 또 울리지 않고 다음 날 종도 그대로
+        assertEquals(CloudModel.RingPlan(false, null), plan("2026-11-02T09:59:00", "2026-11-02T10:00:30", "2026-11-02"))
+        // 받는 기기가 10:00 종을 울리지 못했으면 지금 울리고 오늘 것으로 표시
+        assertEquals(CloudModel.RingPlan(true, LocalDate.parse("2026-11-02")), plan("2026-11-02T09:59:00", "2026-11-02T10:00:30"))
+    }
+
+    @Test
+    fun ringRequestMarksTheBellThatWasNextWhenPressed() {
+        val mon = LocalDate.parse("2026-11-02")
+        assertEquals(CloudModel.RingPlan(true, mon), plan("2026-11-02T09:58:00", "2026-11-02T09:58:01"))
+        // 오늘 종이 끝난 뒤에 누르면 다음 날 종을 미리 울린 것
+        assertEquals(CloudModel.RingPlan(true, mon.plusDays(1)), plan("2026-11-02T10:00:10", "2026-11-02T10:00:30", "2026-11-02"))
+        // 이미 미리 울린 종을 또 누르면 (되돌린 뒤 다시, 두 사람이 따로) 울리기만 하고 다음 날 종은 그대로
+        assertEquals(CloudModel.RingPlan(true, null), plan("2026-11-02T09:50:00", "2026-11-02T09:50:01", "2026-11-02"))
+        // 누른 기기의 시계가 빠르거나 누른 때를 모르면 지금부터
+        assertEquals(CloudModel.RingPlan(true, mon), plan("2026-11-02T10:00:20", "2026-11-02T09:59:30"))
+        assertEquals(CloudModel.RingPlan(true, mon), plan(null, "2026-11-02T09:59:30"))
+    }
+
+    @Test
+    fun ringRequestAcrossMidnightAndBlockedDays() {
+        val plan = CloudModel.planRing(127, "23:59", LocalDateTime.parse("2026-11-02T23:58:30"), LocalDateTime.parse("2026-11-03T00:00:10"),
+            fired = { it == LocalDate.parse("2026-11-02") })
+        assertEquals(CloudModel.RingPlan(false, null), plan)
+        assertEquals(LocalDate.parse("2026-11-04"), CloudModel.planRing(31, "10:00", null, LocalDateTime.parse("2026-11-02T09:00:00"),
+            fired = { false }, blocked = { it.isBefore(LocalDate.parse("2026-11-04")) }).mark)
+    }
+
+    @Test
+    fun editWhileReceivingIsNoticed() {
+        val before = CloudModel.configFile(tables(), "1", metaA)
+        val hash = CloudModel.contentHash(before)
+        assertFalse(CloudModel.editedSince(hash, before))
+        assertTrue(CloudModel.editedSince(hash, CloudModel.configFile(tables(time = "09:05"), "1", metaA)))
+        assertFalse(CloudModel.editedSince(null, before))   // 충돌은 따로 알린다
+    }
+
     @Test
     fun normalizeServer() {
         assertEquals("https://mago.milky.kr", CloudModel.normalizeServer(" mago.milky.kr/ "))
