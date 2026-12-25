@@ -25,7 +25,7 @@ from app.core.player import SoundPlayer
 from app.data import repo
 from app.data.db import init_schema
 from app.ui import cloud_update
-from app.ui.dialogs import BatchEditDialog, ScheduleDialog
+from app.ui.dialogs import SHADOW, BatchEditDialog, ScheduleDialog
 from app.ui.main_window import MainWindow
 from app.ui.pages import settings as settings_page
 from app.ui.pages.dashboard import DashboardPage
@@ -232,6 +232,8 @@ class ScreenTests(unittest.TestCase):
         self.window.dashboard.next_when.setText("오늘 오후 11:59  ·  " + "아주 긴 종소리 이름 " * 3)
         QTest.qWait(60)
         self.assertLessEqual(left.widget().width(), left.viewport().width())
+        for w in self.left_cards():
+            self.assertLessEqual(w.geometry().right(), left.viewport().width())
 
     def test_dialogs_fit_in_low_screen(self):
         ctx = self.window.ctx
@@ -247,8 +249,7 @@ class ScreenTests(unittest.TestCase):
             with self.subTest(name=name):
                 dlg = self.show_dialog(make(), 672)
                 print(f"[높이] {name}: {dlg.height()} (가장 작게 {dlg.minimumSizeHint().height()})")
-                self.assertLessEqual(dlg.height(), 672)
-                self.assertGreaterEqual(dlg.y(), 0)
+                self.assertGreaterEqual(dlg.y() + SHADOW, 0)
                 self.assertLessEqual(dlg.btn_ok.mapTo(dlg, QPoint(0, dlg.btn_ok.height())).y() + dlg.y(), 672)
                 dlg.close()
 
@@ -257,7 +258,7 @@ class ScreenTests(unittest.TestCase):
         rows = repo.list_schedules(self.conn, self.set_id)
         self.show_window(1240, 800)
         for want, dlg in ((760, BatchEditDialog(self.window.ctx, rows, sounds, sets, self.set_id, self.window)),
-                          (816, YoutubeDialog(self.window.ctx, self.window))):
+                          (811, YoutubeDialog(self.window.ctx, self.window))):
             self.assertEqual(self.show_dialog(dlg, 1032).height(), want)
             dlg.close()
 

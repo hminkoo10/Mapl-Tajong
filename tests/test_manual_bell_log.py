@@ -154,6 +154,7 @@ class ManualBellLogTests(fixtures.Base):
 
     def test_undo_says_other_devices_will_not_ring_on_time(self):
         self.device.start()
+        self.device.sch.recompute_next()
         ctx = self.page.ctx
         ctx.sync, ctx.changed = self.device.sync, mock.Mock()
 

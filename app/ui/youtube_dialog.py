@@ -319,7 +319,7 @@ class YoutubeDialog(BaseDialog):
             self.btn_search.setEnabled(False)
         elif not ffmpeg.available():
             self._set_state("통합 클라우드에서 업데이트하세요.", error=True)
-        self.resize(820, 816)
+        self.resize(820, 811)
         QTimer.singleShot(0, self.query.setFocus)
 
     # ---------------- 소리 출처 / 구글 로그인 ----------------
@@ -522,14 +522,16 @@ class YoutubeDialog(BaseDialog):
         try:
             if seq != self._pv_seq or self._pv_card is not card:
                 return
-            self.ctx.player.play(str(path), 1.0, "미리 듣기")
+            try:
+                self.ctx.player.play(str(path), 1.0, "미리 듣기")
+            except Exception as e:
+                self._preview_failed(seq, card, error_message("스피커 연결을 확인한 뒤 다시 들어 보세요.", e))
+                return
             card.set_preview("playing")
             self._set_state(f"앞부분 {PREVIEW_SEC}초를 들려드리고 있어요")
             self._pv_timer.start()
         except RuntimeError:
             pass
-        except Exception as e:
-            self._preview_failed(seq, card, error_message("스피커 연결을 확인한 뒤 다시 들어 보세요.", e))
 
     def _preview_failed(self, seq, card, msg):
         try:

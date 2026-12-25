@@ -171,6 +171,8 @@ class BaseDialog(QDialog):
             x, y = c.x() - self.width() // 2, c.y() - self.height() // 2
             x = max(scr.left(), min(x, scr.right() - self.width()))
             y = max(scr.top(), min(y, scr.bottom() - self.height()))
+            if self.height() > scr.height():   # 더 줄지 않는 창은 위쪽 그림자 자리만큼 올린다
+                y -= min(SHADOW, self.height() - scr.height())
             self.move(x, y)
         if isinstance(host, QMainWindow) and host.centralWidget() is not None and self._dim is None:
             self._dim = _Dim(host.centralWidget())

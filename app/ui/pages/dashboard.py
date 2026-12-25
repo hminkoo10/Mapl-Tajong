@@ -233,6 +233,7 @@ class _LeftColumn(QScrollArea):
         super().__init__()
         holder = QWidget()
         holder.setObjectName("leftHolder")
+        holder.setMinimumWidth(1)   # 종소리 이름이 아주 길어도 단추가 옆으로 밀려나지 않게 칸 너비에 맞춘다
         holder.setStyleSheet("#leftHolder { background: transparent; }")
         self.body = QVBoxLayout(holder)
         self.body.setContentsMargins(0, 0, 0, 0)
